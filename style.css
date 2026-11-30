@@ -41,6 +41,23 @@
   --fast:.14s; --mid:.22s;
 }
 
+/* Wrapped (Jahresrückblick). Eigener Look, bewusst unabhängig von Design
+   und Farbschema: jede Folie ist eine Vollfläche in einer Tonart. Deshalb
+   nur einmal hier gesetzt und nicht je Theme. Je Tonart Hintergrund,
+   Schrift, Akzent und gedämpfte Schrift; Kontrast Schrift/Grund ab 4,5:1. */
+:root{
+  --wr-violet-bg:#24104f; --wr-violet-ink:#f6f1ff; --wr-violet-acc:#c8ff4d; --wr-violet-soft:#c9b8f0;
+  --wr-felt-bg:#0d4a33;   --wr-felt-ink:#f3fbe9;   --wr-felt-acc:#ffd659;   --wr-felt-soft:#a9d4bd;
+  --wr-ink-bg:#0c0c10;    --wr-ink-ink:#f4f4f6;    --wr-ink-acc:#c8ff4d;    --wr-ink-soft:#a3a3b0;
+  --wr-blue-bg:#2338e8;   --wr-blue-ink:#ffffff;   --wr-blue-acc:#ffe066;   --wr-blue-soft:#cfd5ff;
+  --wr-gold-bg:#ffd04a;   --wr-gold-ink:#1d1500;   --wr-gold-acc:#5a17d6;   --wr-gold-soft:#5c4a10;
+  --wr-coral-bg:#ff5a43;  --wr-coral-ink:#1f0606;  --wr-coral-acc:#ffffff;  --wr-coral-soft:#4a1410;
+  --wr-paper-bg:#f3eee4;  --wr-paper-ink:#16120c;  --wr-paper-acc:#c21f3a;  --wr-paper-soft:#5e5548;
+  --wr-entry-a:#5a17d6;   --wr-entry-b:#e2412b;    --wr-entry-ink:#ffffff;
+  --wr-font-big:"Archivo",var(--font-ui);
+  --wr-font-txt:"Space Grotesk",var(--font-ui);
+}
+
 /* ── 2. Themes ──────────────────────────────────────────────── */
 
 /* MIDNIGHT — kühles Tiefblau, ruhig, Standard.
@@ -1485,7 +1502,139 @@ button.mb-day.sel{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--text)}
   :root[data-theme="midnight"] .tabbar{max-width:540px;margin:0 auto}
 }
 
+/* ── Wrapped (Jahresrückblick als Story) ────────────────────── */
+.wr-slot{display:block}
+.wr-entry{
+  display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 12px;width:100%;
+  padding:14px 16px;border:0;border-radius:var(--r-lg);text-align:left;cursor:pointer;
+  color:var(--wr-entry-ink);
+  background:linear-gradient(120deg,var(--wr-entry-a),var(--wr-entry-b));
+  font-family:var(--wr-font-txt);
+}
+.wr-entry-k{grid-column:1;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;opacity:.9}
+.wr-entry-t{grid-column:1;font-family:var(--wr-font-big);font-size:20px;font-weight:850;letter-spacing:-.02em}
+.wr-entry-go{grid-column:2;grid-row:1 / span 2;width:44px;height:44px;border-radius:50%;
+  display:grid;place-items:center;font-size:15px;
+  background:color-mix(in srgb,var(--wr-entry-ink) 22%,transparent)}
+#wrStatEntry{margin-bottom:2px}
+
+body.wr-on{overflow:hidden}
+.wr{--wr-bg:var(--wr-ink-bg);--wr-fg:var(--wr-ink-ink);--wr-acc:var(--wr-ink-acc);--wr-soft:var(--wr-ink-soft);
+  position:fixed;inset:0;z-index:90;display:flex;flex-direction:column;
+  background:var(--wr-bg);touch-action:none;overscroll-behavior:contain;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.wr-stage{
+  position:absolute;inset:0;overflow:hidden;background:var(--wr-bg);color:var(--wr-fg);
+  font-family:var(--wr-font-txt);transition:background-color .35s var(--ease)}
+.wr-t-violet{--wr-bg:var(--wr-violet-bg);--wr-fg:var(--wr-violet-ink);--wr-acc:var(--wr-violet-acc);--wr-soft:var(--wr-violet-soft)}
+.wr-t-felt{--wr-bg:var(--wr-felt-bg);--wr-fg:var(--wr-felt-ink);--wr-acc:var(--wr-felt-acc);--wr-soft:var(--wr-felt-soft)}
+.wr-t-ink{--wr-bg:var(--wr-ink-bg);--wr-fg:var(--wr-ink-ink);--wr-acc:var(--wr-ink-acc);--wr-soft:var(--wr-ink-soft)}
+.wr-t-blue{--wr-bg:var(--wr-blue-bg);--wr-fg:var(--wr-blue-ink);--wr-acc:var(--wr-blue-acc);--wr-soft:var(--wr-blue-soft)}
+.wr-t-gold{--wr-bg:var(--wr-gold-bg);--wr-fg:var(--wr-gold-ink);--wr-acc:var(--wr-gold-acc);--wr-soft:var(--wr-gold-soft)}
+.wr-t-coral{--wr-bg:var(--wr-coral-bg);--wr-fg:var(--wr-coral-ink);--wr-acc:var(--wr-coral-acc);--wr-soft:var(--wr-coral-soft)}
+.wr-t-paper{--wr-bg:var(--wr-paper-bg);--wr-fg:var(--wr-paper-ink);--wr-acc:var(--wr-paper-acc);--wr-soft:var(--wr-paper-soft)}
+
+/* Fortschritt oben, wie bei Stories. Die Animation des laufenden Balkens
+   ist zugleich der Taktgeber: ihr Ende schaltet weiter (wrapped.js). */
+.wr-bars{position:absolute;z-index:3;left:12px;right:12px;top:calc(env(safe-area-inset-top,0px) + 10px);
+  display:flex;gap:4px;pointer-events:none}
+.wr-bars span{flex:1;height:3px;border-radius:2px;overflow:hidden;
+  background:color-mix(in srgb,var(--wr-fg) 30%,transparent)}
+.wr-bars i{display:block;height:100%;width:0;background:var(--wr-fg)}
+.wr-bars .done i{width:100%}
+.wr-bars .run i{animation:wr-fill var(--wr-ms,7s) linear forwards}
+.wr.paused .wr-bars .run i{animation-play-state:paused}
+@keyframes wr-fill{from{width:0}to{width:100%}}
+.wr-x{position:absolute;z-index:3;right:6px;top:calc(env(safe-area-inset-top,0px) + 20px);
+  width:44px;height:44px;border:0;border-radius:50%;background:transparent;color:var(--wr-fg);
+  display:grid;place-items:center;cursor:pointer}
+
+.wr-slide{position:relative;z-index:1;height:100%;max-width:560px;margin:0 auto;box-sizing:border-box;
+  padding:calc(env(safe-area-inset-top,0px) + 76px) 24px calc(env(safe-area-inset-bottom,0px) + 28px);
+  display:flex;flex-direction:column;justify-content:center;gap:12px;overflow:hidden}
+.wr-a{animation:wr-up .55s var(--ease) both;animation-delay:calc(var(--d) * 90ms + 60ms)}
+@keyframes wr-up{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+
+.wr-kicker{font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--wr-soft)}
+.wr-title{font-family:var(--wr-font-big);font-weight:900;font-size:min(17vw,84px);line-height:.92;letter-spacing:-.035em}
+.wr-big{font-family:var(--wr-font-big);font-weight:900;font-size:min(22vw,112px);line-height:.95;letter-spacing:-.04em;
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.wr-big.s{font-size:min(15vw,80px)}
+.wr-big.xs{font-size:min(11.5vw,60px)}
+.wr-acc{color:var(--wr-acc)}
+.wr-lead{font-size:19px;line-height:1.3;font-weight:500}
+.wr-lead.strong{font-weight:700;margin-top:6px}
+.wr-lead b,.wr-note b{white-space:nowrap}
+.wr-lead b{font-weight:800}
+.wr-note{font-size:15px;line-height:1.4;color:var(--wr-soft)}
+.wr-note b{color:var(--wr-fg);font-weight:700}
+.wr-hint{margin-top:18px;font-size:13px;color:var(--wr-soft)}
+
+.wr-facts{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
+.wr-fact{flex:1 1 90px;padding:12px 12px 10px;border-radius:14px;
+  background:color-mix(in srgb,var(--wr-fg) 10%,transparent);display:flex;flex-direction:column;gap:2px}
+.wr-fact b{font-family:var(--wr-font-big);font-weight:850;font-size:24px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.wr-fact span{font-size:12.5px;color:var(--wr-soft)}
+.wr-fact.hi b{color:var(--wr-acc)}
+
+.wr-fig{margin:4px -4px}
+.wr-chart{display:block;width:100%;height:auto;overflow:visible}
+.wr-zero{stroke:currentColor;stroke-opacity:.35;stroke-width:1;stroke-dasharray:3 4}
+.wr-bar{fill:currentColor;fill-opacity:.32;transform-box:fill-box;transform-origin:bottom;
+  animation:wr-grow .6s var(--ease) both;animation-delay:calc(var(--d) * 45ms + 300ms)}
+.wr-bar.neg{transform-origin:top}
+.wr-bar.on{fill:var(--wr-acc);fill-opacity:1}
+@keyframes wr-grow{from{transform:scaleY(0)}to{transform:none}}
+.wr-ax{fill:currentColor;fill-opacity:.7;font:600 11px var(--wr-font-txt)}
+.wr-ax.on{fill-opacity:1;font-weight:800}
+.wr-line{fill:none;stroke:var(--wr-acc);stroke-width:3;stroke-linejoin:round;stroke-linecap:round;
+  stroke-dasharray:1;animation:wr-draw 1.6s var(--ease) .35s both}
+@keyframes wr-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+.wr-dot{stroke:var(--wr-bg);stroke-width:3;animation:wr-up .4s var(--ease) 1.8s both}
+.wr-dot.hi{fill:var(--wr-acc)}
+.wr-dot.lo{fill:var(--wr-fg)}
+
+.wr-row{display:grid;grid-template-columns:32px 1fr auto;align-items:center;gap:12px;padding:10px 0;
+  border-bottom:1px solid color-mix(in srgb,var(--wr-fg) 16%,transparent)}
+.wr-rank{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;
+  font:800 15px var(--wr-font-big);background:var(--wr-fg);color:var(--wr-bg)}
+.wr-who{font-size:18px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wr-who small{display:block;font-size:12.5px;font-weight:500;color:var(--wr-soft)}
+.wr-row b{font-family:var(--wr-font-big);font-weight:850;font-size:20px;font-variant-numeric:tabular-nums}
+
+.wr-hl{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:0 12px;padding:12px 0;
+  border-bottom:1px solid color-mix(in srgb,var(--wr-fg) 16%,transparent)}
+.wr-hl span{font-size:14px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--wr-soft)}
+.wr-hl b{grid-row:1 / span 2;grid-column:2;font-family:var(--wr-font-big);font-weight:900;font-size:34px;
+  letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.wr-hl small{font-size:14px}
+
+.wr-split{display:flex;flex-direction:column;margin-top:4px}
+.wr-srow{display:grid;grid-template-columns:1fr auto;gap:0 12px;padding:9px 0;
+  border-bottom:1px solid color-mix(in srgb,var(--wr-fg) 16%,transparent)}
+.wr-srow span{font-weight:700;font-size:16px}
+.wr-srow small{grid-row:2;font-size:12.5px;color:var(--wr-soft)}
+.wr-srow b{grid-row:1 / span 2;grid-column:2;align-self:center;font-family:var(--wr-font-big);font-weight:850;
+  font-size:20px;font-variant-numeric:tabular-nums}
+
+.wr-end{display:flex;gap:10px;margin-top:10px}
+.wr-btn{flex:1;min-height:48px;border-radius:999px;border:2px solid var(--wr-fg);background:transparent;
+  color:var(--wr-fg);font:700 15px var(--wr-font-txt);cursor:pointer}
+.wr-btn.solid{background:var(--wr-acc);border-color:var(--wr-acc);color:var(--wr-bg)}
+
+/* Große Farbsymbole als Deko auf der ersten Folie */
+.wr-suit{position:absolute;z-index:-1;fill:var(--wr-acc);opacity:.16;pointer-events:none}
+.wr-suit.d1{width:200px;right:-50px;top:12%;transform:rotate(14deg)}
+.wr-suit.d2{width:140px;left:-40px;bottom:10%;transform:rotate(-18deg)}
+.wr-suit.d3{width:90px;right:18%;bottom:4%;transform:rotate(8deg)}
+
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;
     transition-duration:.01ms !important}
+}
+
+/* Die Fortschrittsbalken des Rückblicks sind Zeitgeber, keine Bewegung:
+   ohne diese Ausnahme würde die Regel oben alle Folien sofort durchschalten. */
+@media(prefers-reduced-motion:reduce){
+  .wr-bars .run i{animation-duration:var(--wr-ms,7s) !important}
 }

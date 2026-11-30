@@ -56,6 +56,8 @@
 
   <!-- ── ÜBERSICHT ───────────────────────────────────────────── -->
   <section class="view" id="view-home">
+    <!-- Jahresrückblick, nur im Dezember sichtbar (wrapped.js) -->
+    <div class="wr-slot hidden" id="wrBanner"></div>
     <!-- Übersicht der Designs Kurve und Monatsblatt, von renderHome() gefüllt -->
     <div class="home-alt hidden" id="homeAlt"></div>
 
@@ -118,6 +120,7 @@
 
   <!-- ── STATISTIK ───────────────────────────────────────────── -->
   <section class="view hidden" id="view-stats">
+    <div class="wr-slot hidden" id="wrStatEntry"></div>
     <div class="seg wide" id="statSeg">
       <button data-k="all" class="on">Gesamt</button>
       <button data-k="cash">Cash</button>
@@ -236,7 +239,16 @@
 
 <div class="toast hidden" id="toast"></div>
 
+<!-- ── WRAPPED (Jahresrückblick als Story) ─────────────────── -->
+<div class="wr hidden" id="wrapped" role="dialog" aria-modal="true" aria-label="Jahresrückblick">
+  <div class="wr-bars" id="wrBars"></div>
+  <button class="wr-x" data-wr="close" aria-label="Schließen">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7 4.3 4.3l6.3 6.3 6.3-6.3Z"/></svg></button>
+  <div class="wr-stage" id="wrStage"></div>
+</div>
+
 <script src="equity.js"></script>
+<script src="wrapped.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

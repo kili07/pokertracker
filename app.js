@@ -9,7 +9,7 @@
 const KEY = 'pokertracker.v1';
 /* Bei jeder Änderung hochzählen — wird in den Einstellungen angezeigt,
    damit sich auf dem Handy prüfen lässt, welche Fassung wirklich läuft. */
-const APP_VERSION = '2.5.3';
+const APP_VERSION = '2.6.0';
 
 /* Darstellung. `bar` ist die Hintergrundfarbe des Themes und landet im
    <meta name="theme-color">, damit die Systemleiste des Handys mitzieht —
@@ -345,6 +345,7 @@ function render() {
   else if (view === 'sessions') { renderSessions(); }
   else if (view === 'players') { renderPlayers(); }
   else if (view === 'stats') { renderStats(); }
+  renderWrappedEntry();                    // Jahresrückblick, nur im Dezember (wrapped.js)
   renderLiveBar();
   fitCard();
 }
@@ -3532,6 +3533,7 @@ function wireBack() {
   window.addEventListener('popstate', () => {
     guardUp = false;
 
+    if (wrIsOpen()) { closeWrapped(); pushGuard(); return; }
     if (!$('#cardPicker').classList.contains('hidden')) { closeCardPicker(); pushGuard(); return; }
     // Über den Abbrechen-Knopf, nicht über closeSheet: verschachtelte Sheets
     // haben dort ihren Rückweg zum vorherigen Sheet hinterlegt.
@@ -3688,6 +3690,7 @@ function wire() {
   seg('#playerSeg', (k) => { playerSort = k; renderPlayers(); });
 
   wireEV();
+  wireWrapped();
 }
 
 /* ── Start ──────────────────────────────────────────────────── */

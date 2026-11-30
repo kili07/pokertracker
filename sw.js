@@ -1,11 +1,12 @@
 /* Service Worker — App offline verfügbar halten.
    Bei jeder Änderung an den Dateien CACHE hochzählen. */
-const CACHE = 'pokertracker-v19';
+const CACHE = 'pokertracker-v20';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './wrapped.js',
   './equity.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
