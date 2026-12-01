@@ -909,6 +909,16 @@ fieldset{border:0;padding:0;margin:0}
    rückt leicht ein, damit es sichtbar zu der Auswahl darüber gehört. */
 .pick-new{margin-top:6px;border-color:var(--accent-line)}
 
+/* Auswahl ohne Klappliste (Einstellungen, Formular): Überschrift wie ein
+   <label>, darunter Chips bzw. Segment-Leiste. */
+.pickfield{display:flex;flex-direction:column;gap:6px}
+.lbl{font-size:12px;color:var(--muted);font-weight:550;letter-spacing:.01em}
+.pickfield .chippick{gap:6px}
+.pickfield .chippick button{padding:10px 14px;font-size:14px;min-height:44px}
+.pickfield .chippick .chip-none{color:var(--muted);font-weight:550}
+.pickfield .chippick .chip-none.on{color:var(--text)}
+.pickfield .seg button{min-height:44px;font-size:13px}
+
 /* Filterleiste über den Auswertungen */
 .filterbar{display:flex;align-items:center;gap:10px;margin:10px 0 2px}
 .filterbar .btn{flex:none}
@@ -2007,3 +2017,140 @@ body.wr-on{overflow:hidden}
 .lv-discard{color:var(--down)}
 .lv-asknote{text-align:center;font-size:13.5px;color:var(--muted);margin:-4px 0 14px}
 .lv-same{margin-top:18px;min-height:54px;font-size:16px}
+
+/* ── Runde 3: Optik nach dem Entwurf (mockups/tastaturlos/shots3) ──
+   Kopf ohne Linie mit Titel in der Mitte, Fortschritt als Segmente,
+   Abschnittsnamen in Versalien, Chips im Fluss, Beträge mittig, Tisch
+   ohne Kopf. Steht am Dateiende, damit es die Beleg-Optik überschreibt. */
+.sheet[data-look="wz"] .sheet-head,.sheet[data-look="start"] .sheet-head{border-bottom:0;padding-bottom:6px}
+.sheet[data-look="wz"] .sheet-head strong,.sheet[data-look="start"] .sheet-head strong{
+  font-family:var(--font-ui);font-size:18px;font-weight:760}
+.sheet[data-look="start"] .sheet-head strong{grid-column:1/3;justify-self:start;text-align:left}
+.sheet[data-look="bare"] .sheet-head{display:none}
+.sheet[data-look="bare"] .sheet-body{padding-top:max(18px, env(safe-area-inset-top))}
+.sheet:not([data-look=""]) .sheet-foot{border-top:0;background:var(--bg-elev)}
+.sh-mark{color:var(--accent)}
+.sheet-foot-x{display:flex;flex-direction:column;align-items:stretch;margin-top:6px}
+.sheet-foot-x .amt-kbd{margin-top:2px;min-height:40px}
+.sheet-foot-x .lv-same{margin-top:6px;min-height:52px}
+.foot-hint{margin:10px 0 0;text-align:center;font-size:13px;color:var(--muted)}
+
+/* Fortschritt: ein Segment je Schritt */
+.wz-steps{display:flex;gap:6px;margin:0 0 18px}
+.wz-steps span{flex:1;height:4px;border-radius:2px;background:var(--surface-3)}
+.wz-steps span.d{background:var(--accent-line)}
+.wz-steps span.o{background:var(--accent)}
+
+/* Abschnittsnamen */
+.wz-sec{font-size:12px;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;margin:22px 0 9px}
+.wz > .wz-sec:first-child,.wz-steps + .wz-sec,.amt > .wz-sec:first-child{margin-top:0}
+.amt .wz-sec{margin-top:18px}
+
+/* Chips im Fluss (Ort, Blinds, Spiel, Startstack, Tag) */
+.chippick.flow,.wz-seg.flow,.cnt-seg.flow{display:flex;flex-wrap:wrap;gap:8px}
+.chippick.flow button,.wz-seg.flow button,.cnt-seg.flow button{min-height:46px;padding:0 16px;border-radius:var(--r-sm);
+  background:var(--surface);border:1px solid var(--line);font-family:var(--font-ui);font-size:15.5px;font-weight:600;
+  color:var(--text);display:inline-flex;align-items:center;gap:6px;box-shadow:none}
+.chippick.flow button.on,.wz-seg.flow button.on,.cnt-seg.flow button.on{background:var(--accent-soft);border-color:var(--accent);box-shadow:none}
+.chippick.flow .chip-add,.cnt-seg.flow [data-more]{color:var(--muted);border-style:dashed}
+.chippick.flow small{font-size:12.5px;font-weight:500;color:var(--muted)}
+.chippick.flow button.on small{color:var(--live-sub)}
+.wz .pick-new{margin-top:10px}
+
+/* Zahlenreihe (Spieler am Tisch, Spieler im Turnier) */
+.cnt-seg:not(.flow){display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:5px}
+.cnt-seg:not(.flow) button,#f_players button{min-height:46px;padding:0;border-radius:10px;background:var(--surface);
+  border:1px solid var(--line);font-family:var(--font-num);font-weight:700;font-size:16px;color:var(--text)}
+.cnt-seg:not(.flow) button.on,#f_players button.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent);box-shadow:none}
+.cnt-seg + .cnt{margin-top:14px}
+
+/* Startzeit und Takt: gleich breite Knöpfe */
+#f_ago button,#f_every button{min-height:44px;font-family:var(--font-ui);font-size:13.5px;font-weight:600}
+#f_every{grid-template-columns:repeat(3,minmax(0,1fr))}
+
+/* Turnier-Buy-in als Paare mit Summe */
+#f_pair{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:0}
+
+/* Betragswähler: mittig, Unterzeile als Pille */
+.amt-v{text-align:center;border-bottom:0;padding:4px 0 0;font-size:56px;font-weight:800}
+.amt-subw{text-align:center;margin-top:6px}
+.amt-sub{display:inline-block;margin:0;padding:3px 12px;border-radius:999px;font-size:13px;font-weight:600;
+  color:var(--text);background:var(--accent-soft);border:1px solid var(--accent-line)}
+.amt-pre{margin-top:0}
+.amt-step{margin-top:0}
+.amt-step + .amt-step{margin-top:8px}
+.amt-chips{margin-top:0}
+.amt > .amt-v + .amt-subw + .amt-pre,.amt > .amt-v + .amt-subw + .amt-step{margin-top:20px}
+
+/* Startseite: Vorlagen als Karten */
+.tpl-list{gap:10px}
+.tpl-row{border-radius:var(--r-lg);padding:14px;gap:12px;align-items:center}
+.tpl-row.first{background:linear-gradient(160deg,color-mix(in srgb,var(--accent) 24%,var(--surface)),var(--surface));border-color:var(--accent-line)}
+.tpl-ic{flex:none;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:20px}
+.tpl-ic.t-cash,.tp-em.t-cash{background:var(--pill-cash-bg);color:var(--pill-cash-fg)}
+.tpl-ic.t-mtt,.tp-em.t-mtt{background:var(--pill-mtt-bg);color:var(--pill-mtt-fg)}
+.tpl-ic.t-casino,.tp-em.t-casino{background:var(--pill-casino-bg);color:var(--pill-casino-fg)}
+.tpl-tx b{font-family:var(--font-ui);font-size:16px;font-weight:720}
+.tpl-tx small{color:var(--text-2)}
+.tpl-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tpl-meta i{font-style:normal;font-size:12px;font-weight:650;padding:3px 8px;border-radius:7px;
+  background:color-mix(in srgb,var(--bg) 45%,transparent);color:var(--text-2);font-family:var(--font-num)}
+.tpl-go{width:48px;height:48px}
+.wz-dash{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:10px;
+  border:1.5px dashed var(--line);border-radius:var(--r-lg);background:none;color:var(--text-2);font-weight:650;font-size:15px}
+.typepick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.typepick button{min-height:88px;border-radius:var(--r);background:var(--surface);border:1px solid var(--line);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-weight:650;font-size:14.5px;color:var(--text)}
+.typepick button:active{transform:scale(.97)}
+.tp-em{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-size:19px}
+.wz-ghost{display:block;width:100%;margin-top:26px;min-height:44px;background:none;border:0;color:var(--muted);
+  font-size:14px;font-weight:550}
+
+/* Bereit? und Beleg: Zeilen mit Pfeil */
+.wz-bill.sum{padding:0;border-radius:var(--r-lg);overflow:hidden}
+.wz-bill.sum .wz-bill-row{align-items:center;min-height:52px;padding:0 14px;border-top:1px solid var(--line-soft);border-bottom:0}
+.wz-bill.sum .wz-bill-row:first-child{border-top:0}
+.wz-bill.sum .wz-bill-row .k{color:var(--text-2);font-size:15px}
+.wz-bill.sum .wz-bill-row .v{font-family:var(--font-ui);font-size:15px;font-weight:650;display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.wz-bill-row .chev{flex:none;color:var(--muted);font-size:17px;line-height:1;margin-left:2px}
+.wz-bill.sum .wz-bill-total{margin:0;padding:14px}
+.faces{display:inline-flex}
+.faces i{font-style:normal;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;
+  background:var(--surface-2);border:1.5px solid var(--surface);margin-left:-6px}
+.faces i:first-child{margin-left:0}
+.wz-box{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-top:12px}
+.wz-box-h{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:650;margin-bottom:10px}
+.wz-box-h small{margin-left:auto;font-size:12px;color:var(--muted);font-weight:550}
+.bell{width:18px;height:18px;flex:none;fill:none;stroke:var(--accent);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.wz-switch{margin-top:12px}
+
+/* Hauptknopf: Zeichen aus Strichen (Pfeil, Haken) */
+.cta svg.st{fill:none;stroke:currentColor;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round;width:22px;height:22px}
+
+/* Casino: Gewonnen / Verloren, Betrag mittig */
+.wz-gv{margin-bottom:14px}
+
+/* Stack-Abfrage */
+.sq-meta{text-align:center;font-size:13.5px;color:var(--muted);margin-top:4px}
+.sq-q{text-align:center;font-size:22px;font-weight:780;margin:8px 0 6px;color:var(--text)}
+.sq-last{text-align:center;color:var(--muted);font-size:13.5px;margin:12px 0 0}
+
+/* Tisch: Kopfzeile statt Sheet-Kopf, zwei große Knöpfe, Marker klein */
+.lv-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.lv-top .t{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lv-top .dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--down);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--down) 25%,transparent)}
+.lv-top .dot.off{background:var(--muted);box-shadow:none}
+.lv-top .s{flex:none;font-size:13px;color:var(--muted)}
+.lv-clock{font-size:64px;font-weight:800;margin-top:14px}
+.lv-sub{margin-top:6px}
+.lv-card-h{width:100%;background:none;border:0;padding:0 0 10px;color:var(--text);text-align:left}
+.lv-card .amt-step{margin-top:0}
+.lv-big button{min-height:72px}
+.lv-big .lv-buy small{color:var(--live-sub)}
+.lv-marks{margin-top:12px}
+.lv-marks button{min-height:40px;padding:0 12px;font-size:13px;font-weight:650}
+.lv-links{flex-wrap:wrap;justify-content:center;gap:6px 18px;margin-top:26px}
+.tpl-tx b{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.25}
+.wz-bill.sum{-webkit-mask:none;mask:none;border-bottom:1px solid var(--line)}
