@@ -205,7 +205,8 @@ const nf0 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 });
 const nf2 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nfa = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 });
 
-const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
+// Typografisches Minus (−) wie in den Platzhaltern zählt mit, sonst wird −20 zu 0.
+const num = (v) => { const n = parseFloat(String(v).replace('\u2212', '-').replace(',', '.')); return isFinite(n) ? n : 0; };
 /* Zahl für ein Textfeld vorbelegen: deutsches Komma, ohne Tausenderpunkt
    (den würde num() beim Zurücklesen als Dezimaltrenner missverstehen). */
 const commaNum = (v) => String(v).replace('.', ',');
@@ -1832,9 +1833,13 @@ function readPick(id) {
 function chipPick(id, options, value, newLabel) {
   const known = [...options];
   if (value && !known.includes(value)) known.unshift(value);
-  return `<div class="chippick" id="${id}_box">
+  // Kurze Werte (Blinds, Anzahl) als Raster gleich großer Kacheln, lange
+  // (Orte, Spiele) als Liste: so bleibt jeder Name ganz lesbar.
+  const longest = Math.max(0, ...known.map((o) => String(o).length));
+  const kind = longest <= 2 ? 'tiles narrow' : longest <= 9 ? 'tiles' : 'rows';
+  return `<div class="chippick ${kind}" id="${id}_box">
       ${known.map((o) => `<button type="button" data-val="${esc(o)}"${o === value ? ' class="on"' : ''}>${esc(o)}</button>`).join('')}
-      <button type="button" class="chip-add" data-val="__new">＋ ${esc(newLabel)}</button>
+      <button type="button" class="chip-add" data-val="__new">+ ${esc(newLabel)}</button>
     </div>
     <input id="${id}" class="pick-new hidden" placeholder="${esc(newLabel)}" autocomplete="off" value="">`;
 }
@@ -1880,28 +1885,31 @@ function rememberStakes(st) {
 /* ── Neue / bestehende Session ──────────────────────────────── */
 function fieldsFor(type, s) {
   s = s || {};
-  const v = (k, d) => (s[k] != null && s[k] !== '' ? esc(s[k]) : (d == null ? '' : d));
+  // Zahlen mit deutschem Komma vorbelegen, passend zur Eingabe.
+  const v = (k, d) => (s[k] != null && s[k] !== ''
+    ? esc(typeof s[k] === 'number' ? String(s[k]).replace('.', ',') : s[k])
+    : (d == null ? '' : d));
   if (type === 'cash') return `
     ${pickField('f_stakes', 'Stakes', knownStakes(),
       s.stakes != null ? s.stakes : db.defaults.stakes, 'Andere Stakes')}
     <div class="form-grid two" style="margin-top:12px">
-      <label>Spieler am Tisch<input id="f_players" type="number" inputmode="numeric" placeholder="9" value="${v('players')}"></label>
-      <label>Buy-in gesamt (€)<input id="f_buyin" type="number" inputmode="decimal" step="any" placeholder="200" value="${v('buyin')}"></label>
-      <label>Cash-out (€)<input id="f_cashout" type="number" inputmode="decimal" step="any" placeholder="340" value="${v('cashout')}"></label>
+      <label>Spieler am Tisch<input id="f_players" type="text" inputmode="numeric" autocomplete="off" placeholder="9" value="${v('players')}"></label>
+      <label>Buy-in gesamt (€)<input id="f_buyin" type="text" inputmode="decimal" autocomplete="off" placeholder="200" value="${v('buyin')}"></label>
+      <label>Cash-out (€)<input id="f_cashout" type="text" inputmode="decimal" autocomplete="off" placeholder="340" value="${v('cashout')}"></label>
     </div>
     <div class="hint">Buy-in = alles, was Du inkl. Nachkäufe auf den Tisch gelegt hast.</div>`;
   if (type === 'mtt') return `
     <div class="form-grid two">
-      <label>Buy-in (€)<input id="f_buyin" type="number" inputmode="decimal" step="any" placeholder="100" value="${v('buyin')}"></label>
-      <label>Gebühr (€)<input id="f_fee" type="number" inputmode="decimal" step="any" placeholder="10" value="${v('fee')}"></label>
-      <label>Entries<input id="f_entries" type="number" inputmode="numeric" placeholder="1" value="${v('entries', 1)}"></label>
-      <label>Feldgröße<input id="f_fieldSize" type="number" inputmode="numeric" placeholder="120" value="${v('fieldSize')}"></label>
-      <label>Platzierung<input id="f_place" type="number" inputmode="numeric" placeholder="7" value="${v('place')}"></label>
-      <label>Preisgeld (€)<input id="f_prize" type="number" inputmode="decimal" step="any" placeholder="0" value="${v('prize')}"></label>
+      <label>Buy-in (€)<input id="f_buyin" type="text" inputmode="decimal" autocomplete="off" placeholder="100" value="${v('buyin')}"></label>
+      <label>Gebühr (€)<input id="f_fee" type="text" inputmode="decimal" autocomplete="off" placeholder="10" value="${v('fee')}"></label>
+      <label>Entries<input id="f_entries" type="text" inputmode="numeric" autocomplete="off" placeholder="1" value="${v('entries', 1)}"></label>
+      <label>Feldgröße<input id="f_fieldSize" type="text" inputmode="numeric" autocomplete="off" placeholder="120" value="${v('fieldSize')}"></label>
+      <label>Platzierung<input id="f_place" type="text" inputmode="numeric" autocomplete="off" placeholder="7" value="${v('place')}"></label>
+      <label>Preisgeld (€)<input id="f_prize" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="${v('prize')}"></label>
     </div>
     <div class="hint">Entries = 1 + Re-entries. Buy-in und Gebühr werden mit den Entries multipliziert.</div>`;
   return `
-    <label>Ergebnis (€)<input id="f_result" type="number" inputmode="decimal" step="any" placeholder="−20" value="${v('result')}"></label>
+    <label>Ergebnis (€)<input id="f_result" type="text" inputmode="decimal" autocomplete="off" placeholder="−20" value="${v('result')}"></label>
     <div class="hint">Gewinn positiv, Verlust negativ eintragen — z.B. <b>−20</b> für 20 € Verlust.</div>
     <label style="margin-top:12px">Spiel <span class="muted">(optional)</span><input id="f_game" placeholder="Roulette" value="${v('game')}"></label>`;
 }
@@ -2100,6 +2108,7 @@ function wizardProgress() {
 function newSession() {
   wiz = { mode: 'new', type: db.defaults.type, data: {}, step: 1, live: false, idx: 0, ret: false };
   wizPhoto = null;
+  wizBarPrev = null;
   openWizardStep();
 }
 
@@ -2133,8 +2142,8 @@ function openWizardCore() {
       <div id="locField">${locationField(wiz.type, wiz.data)}</div>
       ${showDuration ? `
       <div class="form-grid two">
-        <label>Dauer — Stunden<input id="f_h" type="number" inputmode="numeric" placeholder="0" value="${dm ? Math.floor(dm / 60) : ''}"></label>
-        <label>Minuten<input id="f_m" type="number" inputmode="numeric" placeholder="0" value="${dm ? dm % 60 : ''}"></label>
+        <label>Dauer in Stunden<input id="f_h" type="text" inputmode="numeric" autocomplete="off" placeholder="0" value="${dm ? Math.floor(dm / 60) : ''}"></label>
+        <label>Minuten<input id="f_m" type="text" inputmode="numeric" autocomplete="off" placeholder="0" value="${dm ? dm % 60 : ''}"></label>
       </div>` : '<div class="hint">Die Dauer kommt von der laufenden Uhr und läuft weiter.</div>'}
       <div class="divider"></div>
       <div id="typeFields">${fieldsFor(wiz.type, wiz.data)}</div>
@@ -2262,16 +2271,59 @@ function wizSteps() {
   return out;
 }
 
+/* ── Bausteine des Assistenten ──────────────────────────────────
+   Gestaltet wie ein Kassenbeleg: der Betrag, um den es auf einer Seite
+   geht, steht groß auf einer Linie statt in einem Kasten; Nebenwerte
+   (Gebühr, Platz, Dauer) sind Belegzeilen mit dem Wert rechts. Am Ende
+   steht der ganze Beleg mit dem Saldo als Summe.
+
+   Alle Zahlenfelder sind type="text" mit inputmode: bei type="number"
+   verwirft Android das deutsche Komma, der Wert käme leer an. */
+
+/** Gespeicherte Zahl zum Vorbelegen eines Feldes, mit deutschem Komma. */
+function wzIn(v) {
+  // 0 bleibt leer: dann steht der Platzhalter da, gelesen wird ohnehin 0.
+  if (v == null || v === '' || Number(v) === 0) return '';
+  return esc(String(v).replace('.', ','));
+}
+
+/** Der Hauptbetrag einer Seite. */
+function wzAmount(id, label, value, ph) {
+  return `<label class="wz-amount"><span class="wz-amount-l">${label}</span>
+      <span class="wz-amount-row"><input id="${id}" class="wz-in" type="text" inputmode="decimal"
+        autocomplete="off" placeholder="${ph}" value="${wzIn(value)}"><span class="wz-unit">€</span></span></label>`;
+}
+
+/** Eine Belegzeile: Bezeichnung links, Eingabe rechts. */
+function wzLine(id, label, value, ph, unit, mode) {
+  return `<label class="wz-line"><span class="wz-line-l">${label}</span>
+      <input id="${id}" class="wz-in" type="text" inputmode="${mode || 'decimal'}" autocomplete="off"
+        placeholder="${ph}" value="${wzIn(value)}">${unit ? `<span class="wz-unit">${unit}</span>` : ''}</label>`;
+}
+
+const wzNote = (t) => `<p class="wz-note">${t}</p>`;
+
+/** Auswahl als Liste großer Zeilen: Titel und eine Zeile, was dazugehört. */
+function wzOptions(opts, cur) {
+  return `<div class="wz-opts" id="wizPick">${opts.map(([v, t, n]) =>
+    `<button type="button" class="wz-opt${v === cur ? ' on' : ''}" data-val="${v}">
+       <span class="wz-opt-t">${t}</span><span class="wz-opt-n">${n}</span></button>`).join('')}</div>`;
+}
+
+/** Was je Art abgefragt wird, damit die Wahl nicht blind geschieht. */
+const WIZ_TYPE_NOTE = {
+  cash: 'Blinds, Buy-in und Cash-out',
+  mtt: 'Buy-in, Platzierung und Preisgeld',
+  casino: 'Spiel und Ergebnis',
+};
+
 const WIZ_PAGES = {
   type: {
-    title: () => 'Neue Session',
     q: () => 'Was spielst Du?',
     choice: true,
-    html: () => `<div class="typepick wiz-typepick" id="wizPick">${TYPE_KEYS.map((k) =>
-      `<button type="button" data-val="${k}"${k === wiz.type ? ' class="on"' : ''}>
-         <span class="em">${TYPES[k].em}</span>${TYPES[k].label}</button>`).join('')}</div>`,
+    html: () => wzOptions(TYPE_KEYS.map((k) => [k, TYPES[k].label, WIZ_TYPE_NOTE[k]]), wiz.type),
     wire: () => wizChoice((v) => {
-      // Die Felder unterscheiden sich je Art — beim Umschalten fängt der
+      // Die Felder unterscheiden sich je Art: beim Umschalten fängt der
       // Assistent deshalb von vorn an, statt halbe Antworten mitzuschleppen.
       if (v !== wiz.type) { wiz.type = v; wiz.data = {}; wizPhoto = null; }
     }),
@@ -2279,23 +2331,17 @@ const WIZ_PAGES = {
   },
 
   mode: {
-    title: () => TYPES[wiz.type].label,
     q: () => 'Wie möchtest Du sie erfassen?',
     choice: true,
-    html: () => `<div class="typepick wiz-typepick" id="wizPick">
-      <button type="button" data-val="live"${wiz.live ? ' class="on"' : ''}>
-        <span class="em">⏱</span><span class="wiz-opt"><b>Live mitlaufen lassen</b>
-        <small>Die Uhr läuft mit, Nachkäufe trägst Du unterwegs ein</small></span></button>
-      <button type="button" data-val="past"${wiz.live ? '' : ' class="on"'}>
-        <span class="em">✎</span><span class="wiz-opt"><b>Nachträglich eintragen</b>
-        <small>Die Session ist vorbei — Ergebnis steht fest</small></span></button>
-    </div>`,
+    html: () => wzOptions([
+      ['live', 'Live mitlaufen lassen', 'Die Uhr läuft mit. Nachkäufe trägst Du unterwegs ein.'],
+      ['past', 'Nachträglich eintragen', 'Die Session ist vorbei, das Ergebnis steht fest.'],
+    ], wiz.live ? 'live' : 'past'),
     wire: () => wizChoice((v) => { wiz.live = v === 'live'; }),
-    sum: () => [['Erfassung', wiz.live ? 'Live · Uhr läuft mit' : 'Nachträglich']],
+    sum: () => [['Erfassung', wiz.live ? 'Live mit Uhr' : 'Nachträglich']],
   },
 
   stakes: {
-    title: () => 'Blinds',
     q: () => 'Welche Blinds?',
     html: () => chipPick('f_stakes', knownStakes(),
       wiz.data.stakes != null ? wiz.data.stakes : db.defaults.stakes, 'Andere Blinds'),
@@ -2309,7 +2355,6 @@ const WIZ_PAGES = {
   },
 
   location: {
-    title: () => 'Ort',
     q: () => (wiz.live ? 'Wo spielst Du?' : 'Wo hast Du gespielt?'),
     html: () => chipPick('f_location', knownLocations(wiz.type),
       wiz.data.location != null ? wiz.data.location : (db.defaults.location[wiz.type] || ''), 'Neuer Ort'),
@@ -2322,7 +2367,6 @@ const WIZ_PAGES = {
   },
 
   seats: {
-    title: () => 'Tisch',
     q: () => 'Wie viele Spieler sitzen am Tisch?',
     html: () => chipPick('f_players', ['2', '4', '5', '6', '7', '8', '9', '10'],
       wiz.data.players ? String(wiz.data.players) : '', 'Andere Anzahl'),
@@ -2332,28 +2376,22 @@ const WIZ_PAGES = {
   },
 
   buyin: {
-    title: () => 'Buy-in',
     q: () => (wiz.type === 'cash'
       ? (wiz.live ? 'Wie viel legst Du auf den Tisch?' : 'Wie viel hast Du insgesamt eingesetzt?')
       : 'Was kostet der Antritt?'),
     focus: true,
     html: () => (wiz.type === 'cash'
-      ? `<label>Buy-in gesamt (€)<input id="f_buyin" type="number" inputmode="decimal" step="any"
-           placeholder="200" value="${esc(wiz.data.buyin == null ? '' : wiz.data.buyin)}"></label>
-         <div class="hint" style="margin-top:8px">Nachkäufe kommen später dazu — ${wiz.live
-           ? 'während der Session über „＋ Nachkauf".'
-           : 'trag hier alles ein, was Du insgesamt auf den Tisch gelegt hast.'}</div>`
-      : `<div class="form-grid two">
-           <label>Buy-in (€)<input id="f_buyin" type="number" inputmode="decimal" step="any"
-             placeholder="100" value="${esc(wiz.data.buyin == null ? '' : wiz.data.buyin)}"></label>
-           <label>Gebühr (€)<input id="f_fee" type="number" inputmode="decimal" step="any"
-             placeholder="10" value="${esc(wiz.data.fee == null ? '' : wiz.data.fee)}"></label>
-           ${wiz.live ? '' : `<label>Entries<input id="f_entries" type="number" inputmode="numeric"
-             placeholder="1" value="${esc(wiz.data.entries == null ? '' : wiz.data.entries)}"></label>`}
-         </div>
-         <div class="hint" style="margin-top:8px">${wiz.live
-           ? 'Re-entries und Add-ons trägst Du während des Turniers nach.'
-           : 'Entries = 1 + Re-entries. Buy-in und Gebühr zählen je Entry.'}</div>`),
+      ? wzAmount('f_buyin', 'Buy-in', wiz.data.buyin, '200') + wzNote(wiz.live
+          ? 'Nachkäufe trägst Du während der Session ein.'
+          : 'Alles, was Du auf den Tisch gelegt hast, Nachkäufe eingeschlossen.')
+      : wzAmount('f_buyin', 'Buy-in', wiz.data.buyin, '100') +
+        `<div class="wz-lines">
+           ${wzLine('f_fee', 'Gebühr', wiz.data.fee, '10', '€')}
+           ${wiz.live ? '' : wzLine('f_entries', 'Entries', wiz.data.entries, '1', '', 'numeric')}
+         </div>` +
+        wzNote(wiz.live
+          ? 'Re-entries und Add-ons trägst Du während des Turniers nach.'
+          : 'Entries sind 1 plus Re-entries. Buy-in und Gebühr zählen je Entry.')),
     read: () => {
       wiz.data.buyin = wizNum('f_buyin');
       if (wiz.type === 'mtt') {
@@ -2364,23 +2402,20 @@ const WIZ_PAGES = {
     },
     sum: () => (wiz.type === 'cash'
       ? [['Buy-in', money(num(wiz.data.buyin))]]
-      : [['Buy-in + Gebühr', money(num(wiz.data.buyin) + num(wiz.data.fee))],
+      : [['Buy-in mit Gebühr', money(num(wiz.data.buyin) + num(wiz.data.fee))],
          ['Entries', wiz.data.entries || 1]]),
   },
 
   cashout: {
-    title: () => 'Cash-out',
     q: () => 'Mit wie viel bist Du aufgestanden?',
     focus: true,
-    html: () => `<label>Cash-out (€)<input id="f_cashout" type="number" inputmode="decimal" step="any"
-        placeholder="340" value="${esc(wiz.data.cashout == null ? '' : wiz.data.cashout)}"></label>
-      <div class="hint" style="margin-top:8px">Der komplette Betrag, den Du vom Tisch mitgenommen hast.</div>`,
+    html: () => wzAmount('f_cashout', 'Cash-out', wiz.data.cashout, '340') +
+      wzNote('Der ganze Betrag, den Du vom Tisch mitgenommen hast.'),
     read: () => { wiz.data.cashout = wizNum('f_cashout'); },
     sum: () => [['Cash-out', money(num(wiz.data.cashout))]],
   },
 
   game: {
-    title: () => 'Spiel',
     q: () => 'Was hast Du gespielt?',
     html: () => chipPick('f_game', knownGames(), wiz.data.game || '', 'Anderes Spiel'),
     wire: () => wireChip('f_game', wizNext),
@@ -2389,29 +2424,50 @@ const WIZ_PAGES = {
   },
 
   result: {
-    title: () => 'Ergebnis',
     q: () => (wiz.type === 'mtt' ? 'Wie ist es ausgegangen?' : 'Was ist unterm Strich geblieben?'),
     focus: true,
-    html: () => (wiz.type === 'mtt'
-      ? `<div class="form-grid two">
-           <label>Platzierung<input id="f_place" type="number" inputmode="numeric"
-             placeholder="7" value="${esc(wiz.data.place == null ? '' : wiz.data.place)}"></label>
-           <label>Feldgröße<input id="f_fieldSize" type="number" inputmode="numeric"
-             placeholder="120" value="${esc(wiz.data.fieldSize == null ? '' : wiz.data.fieldSize)}"></label>
-         </div>
-         <label style="margin-top:12px">Preisgeld (€)<input id="f_prize" type="number" inputmode="decimal" step="any"
-           placeholder="0" value="${esc(wiz.data.prize == null ? '' : wiz.data.prize)}"></label>
-         <div class="hint" style="margin-top:8px">Ohne Geld ausgeschieden? Preisgeld einfach leer lassen.</div>`
-      : `<label>Ergebnis (€)<input id="f_result" type="number" inputmode="decimal" step="any"
-           placeholder="−20" value="${esc(wiz.data.result == null ? '' : wiz.data.result)}"></label>
-         <div class="hint" style="margin-top:8px">Gewinn positiv, Verlust negativ — z.B. <b>−20</b> für 20 € Verlust.</div>`),
+    html: () => {
+      if (wiz.type === 'mtt') {
+        return `<div class="wz-lines wz-lines-top">
+            <div class="wz-line"><span class="wz-line-l">Platz</span>
+              <input id="f_place" class="wz-in" type="text" inputmode="numeric" autocomplete="off"
+                aria-label="Platzierung" placeholder="7" value="${wzIn(wiz.data.place)}">
+              <span class="wz-unit">von</span>
+              <input id="f_fieldSize" class="wz-in" type="text" inputmode="numeric" autocomplete="off"
+                aria-label="Feldgröße" placeholder="120" value="${wzIn(wiz.data.fieldSize)}"></div>
+          </div>
+          ${wzAmount('f_prize', 'Preisgeld', wiz.data.prize, '0')}
+          ${wzNote('Ohne Preisgeld ausgeschieden? Das Feld leer lassen.')}`;
+      }
+      // Die Dezimaltastatur am Handy hat oft kein Minus: das Vorzeichen
+      // kommt deshalb aus zwei Knöpfen, der Betrag bleibt positiv.
+      const r = wiz.data.result;
+      const neg = r != null && r !== '' && num(r) < 0;
+      return `<div class="seg wide wz-sign" id="f_sign">
+          <button type="button" data-sign="1"${neg ? '' : ' class="on"'}>Gewinn</button>
+          <button type="button" data-sign="-1"${neg ? ' class="on"' : ''}>Verlust</button>
+        </div>
+        ${wzAmount('f_result', 'Betrag', r == null || r === '' ? '' : Math.abs(num(r)), '20')}`;
+    },
+    wire: () => {
+      const seg = $('#f_sign'); if (!seg) return;
+      seg.onclick = (e) => {
+        const b = e.target.closest('[data-sign]'); if (!b) return;
+        $$('button', seg).forEach((x) => x.classList.toggle('on', x === b));
+        $('#f_result').focus();
+      };
+    },
     read: () => {
       if (wiz.type === 'mtt') {
         wiz.data.place = wizNum('f_place');
         wiz.data.fieldSize = wizNum('f_fieldSize');
         wiz.data.prize = wizNum('f_prize');
       } else {
-        wiz.data.result = wizNum('f_result');
+        // Wer trotzdem ein Minus tippt, meint einen Verlust.
+        const v = wizNum('f_result');
+        const on = $('#f_sign button.on');
+        const sign = on ? Number(on.dataset.sign) : 1;
+        wiz.data.result = v < 0 ? v : sign * v;
       }
     },
     sum: () => (wiz.type === 'mtt'
@@ -2421,17 +2477,20 @@ const WIZ_PAGES = {
   },
 
   when: {
-    title: () => 'Wann',
     q: () => 'Wann war das, und wie lange?',
     html: () => {
       const d = wiz.data.date ? new Date(wiz.data.date) : new Date();
       const dm = num(wiz.data.durationMin);
-      return `<label>Datum &amp; Uhrzeit<input id="f_date" type="datetime-local" value="${localISO(d)}"></label>
-        <div class="form-grid two" style="margin-top:12px">
-          <label>Dauer — Stunden<input id="f_h" type="number" inputmode="numeric" placeholder="0"
-            value="${dm ? Math.floor(dm / 60) : ''}"></label>
-          <label>Minuten<input id="f_m" type="number" inputmode="numeric" placeholder="0"
-            value="${dm ? dm % 60 : ''}"></label>
+      return `<div class="wz-lines wz-lines-top">
+          <label class="wz-line"><span class="wz-line-l">Beginn</span>
+            <input id="f_date" class="wz-in wz-date" type="datetime-local" value="${localISO(d)}"></label>
+          <div class="wz-line"><span class="wz-line-l">Dauer</span>
+            <input id="f_h" class="wz-in wz-short" type="text" inputmode="numeric" autocomplete="off"
+              aria-label="Stunden" placeholder="0" value="${dm ? Math.floor(dm / 60) : ''}">
+            <span class="wz-unit">h</span>
+            <input id="f_m" class="wz-in wz-short" type="text" inputmode="numeric" autocomplete="off"
+              aria-label="Minuten" placeholder="0" value="${dm ? dm % 60 : ''}">
+            <span class="wz-unit">min</span></div>
         </div>`;
     },
     read: () => {
@@ -2443,10 +2502,9 @@ const WIZ_PAGES = {
   },
 
   opponents: {
-    title: () => 'Gegner',
-    q: () => 'Wer sitzt mit am Tisch?',
-    html: () => playersHTML(wiz.data.playerIds) +
-      '<div class="hint" style="margin-top:10px">Antippen zum Auswählen — kannst Du später jederzeit ergänzen.</div>',
+    q: () => (wiz.live ? 'Wer sitzt mit am Tisch?' : 'Wer saß mit am Tisch?'),
+    html: () => `<div class="wz-opp">${playersHTML(wiz.data.playerIds)}</div>` +
+      wzNote('Antippen zum Auswählen. Du kannst später jederzeit ergänzen.'),
     wire: () => wireOpponentPicker(),
     read: () => { wiz.data.playerIds = $$('#f_opp .tag.on').map((b) => b.dataset.pid); },
     sum: () => [['Gegner', (wiz.data.playerIds || []).map(playerById).filter(Boolean)
@@ -2454,12 +2512,10 @@ const WIZ_PAGES = {
   },
 
   extras: {
-    title: () => 'Notizen',
     q: () => 'Noch etwas festhalten?',
     html: () => `${tagsHTML(wiz.data.tags)}
-      <label style="margin-top:14px">Notizen<textarea id="f_notes"
+      <label class="wz-notes">Notizen<textarea id="f_notes"
         placeholder="Wie lief die Session?">${esc(wiz.data.notes || '')}</textarea></label>
-      <div class="divider"></div>
       ${photoField(wiz.data.photo)}`,
     wire: () => {
       wirePhotoField(wiz.data.photo);
@@ -2475,16 +2531,16 @@ const WIZ_PAGES = {
   },
 
   summary: {
-    title: () => 'Überprüfen',
     q: () => (wiz.live ? 'Passt alles? Dann läuft die Uhr los.' : 'Passt alles?'),
-    html: () => `<div class="wiz-sum" id="wizSum">${wizSummaryRows().map((r) =>
-        `<button type="button" class="wiz-sum-row" data-step="${r.step}">
+    html: () => `<div class="wz-bill" id="wizSum">${wizSummaryRows().map((r) =>
+        `<button type="button" class="wz-bill-row" data-step="${r.step}">
            <span class="k">${esc(r.label)}</span>
-           <span class="v${r.val ? '' : ' unset'}">${esc(r.val || '—')}</span>
-           <span class="ed">✎</span></button>`).join('')}</div>
-      <div class="hint" style="margin-top:12px">${wiz.live
-        ? 'Zeile antippen, um sie zu ändern. Während die Session läuft, kommst Du über „✎ Details bearbeiten" jederzeit wieder dran.'
-        : 'Zeile antippen, um sie zu ändern.'}</div>`,
+           <span class="v${r.val ? '' : ' unset'}">${esc(r.val || 'leer')}</span></button>`).join('')}
+        ${wizBillTotal()}
+      </div>
+      ${wzNote(wiz.live
+        ? 'Zeile antippen, um sie zu ändern. Während die Session läuft, kommst Du über „Details bearbeiten“ wieder dran.'
+        : 'Zeile antippen, um sie zu ändern.')}`,
     wire: () => {
       $('#wizSum').onclick = (e) => {
         const b = e.target.closest('[data-step]'); if (!b) return;
@@ -2495,10 +2551,23 @@ const WIZ_PAGES = {
         openWizPage();
       };
     },
-    next: () => (wiz.live ? '▶︎ Starten' : 'Sichern'),
+    next: () => (wiz.live ? 'Uhr starten' : 'Session sichern'),
     onNext: () => wizFinish(),
   },
 };
+
+/** Summe unter dem Beleg: nachträglich der Saldo, live der Einsatz zum
+    Start (ein Ergebnis gibt es da noch nicht). Casino live gibt es nicht. */
+function wizBillTotal() {
+  const s = Object.assign({}, wiz.data, { type: wiz.type });
+  if (wiz.live && wiz.type !== 'casino') {
+    return `<div class="wz-bill-total"><span class="k">Einsatz zum Start</span>
+      <span class="v">${money(invested(s))}</span></div>`;
+  }
+  const p = profit(s);
+  return `<div class="wz-bill-total"><span class="k">Saldo</span>
+    <span class="v ${cls(p)}">${signed(p)}</span></div>`;
+}
 
 /** Kurzform für „Zahl aus dem Feld, falls es auf dieser Seite steht". */
 function wizNum(id) {
@@ -2556,17 +2625,25 @@ function wizSummaryRows() {
   wizSteps().forEach((k) => {
     const S = WIZ_PAGES[k];
     if (!S.sum) return;
-    S.sum().forEach(([label, val]) => rows.push({
-      step: k, label, val: val == null ? '' : String(val),
-    }));
+    let own = S.sum().map(([label, val]) => ({ step: k, label, val: val == null ? '' : String(val) }));
+    // Tags, Notizen und Foto sind Beiwerk: leer stehen sie als eine Zeile
+    // da, statt den Beleg um drei leere Zeilen zu verlängern.
+    if (k === 'extras') {
+      const filled = own.filter((r) => r.val);
+      own = filled.length ? filled : [{ step: k, label: 'Tags, Notizen, Foto', val: '' }];
+    }
+    rows.push(...own);
   });
   return rows;
 }
 
+/** Fortschritt als Zähler und Linie statt einer Reihe Punkte: die Zahl der
+    Schritte hängt an Art und Erfassung, „4 von 11" sagt das ehrlicher. */
+let wizBarPrev = null;
 function wizProgress() {
-  const steps = wizSteps();
-  return `<div class="wiz-steps">${steps.map((_, i) =>
-    `<span class="wiz-dot${i === wiz.idx ? ' on' : ''}${i < wiz.idx ? ' done' : ''}"></span>`).join('')}</div>`;
+  const n = wizSteps().length, i = wiz.idx + 1;
+  return `<div class="wz-prog"><span class="wz-prog-n"><b>${i}</b> von ${n}</span>
+      <span class="wz-prog-bar" aria-hidden="true"><i id="wzBar" style="width:${(i / n * 100).toFixed(1)}%"></i></span></div>`;
 }
 
 function openWizPage() {
@@ -2574,15 +2651,37 @@ function openWizPage() {
   wiz.idx = Math.min(Math.max(0, wiz.idx), steps.length - 1);
   const key = steps[wiz.idx];
   const S = WIZ_PAGES[key];
+  const go = S.next ? S.next() : 'Weiter';
 
-  openSheet(S.title(), `
-    ${wizProgress()}
-    <div class="wiz-q">${S.q()}</div>
-    ${S.html()}
-  `, S.choice ? null : (S.onNext || wizNext), (S.next ? S.next() : 'Weiter'));
+  // Kopfzeile nennt, was eingetragen wird; die Frage darunter den Schritt.
+  const head = wiz.idx === 0 ? 'Neue Session' : TYPES[wiz.type].label;
+  openSheet(head, `<div class="wz">
+      ${wizProgress()}
+      <div class="wz-q" role="heading" aria-level="2">${S.q()}</div>
+      ${S.html()}
+      ${S.choice ? '' : `<button type="button" class="btn btn-primary btn-block wz-go" id="wzGo">${esc(go)}</button>`}
+    </div>`, S.choice ? null : (S.onNext || wizNext), go);
   sheetKind = 'wiz';
 
-  // Nur ganz am Anfang bricht es wirklich ab — aus einer von der
+  // Weiter sitzt unter dem Feld, in Daumennähe und über der Tastatur;
+  // der Knopf oben rechts wäre doppelt.
+  $('#sheetSave').classList.add('hidden');
+  const goBtn = $('#wzGo');
+  if (goBtn) goBtn.onclick = () => sheetSaveFn && sheetSaveFn();
+
+  // Die Linie wächst vom vorigen Stand aus; im HTML steht schon der Endwert.
+  const bar = $('#wzBar');
+  if (bar && wizBarPrev != null && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const end = bar.style.width;
+    bar.style.transition = 'none';
+    bar.style.width = wizBarPrev;
+    void bar.offsetWidth;
+    bar.style.transition = '';
+    bar.style.width = end;
+  }
+  wizBarPrev = bar ? bar.style.width : null;
+
+  // Nur ganz am Anfang bricht es wirklich ab; aus einer von der
   // Zusammenfassung angesprungenen Seite geht es dorthin zurück.
   $('#sheetCancel').textContent = (wiz.idx === 0 && !wiz.ret) ? 'Abbrechen' : 'Zurück';
   $('#sheetCancel').onclick = wizBack;
