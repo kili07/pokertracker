@@ -206,6 +206,9 @@ const nf2 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFr
 const nfa = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 });
 
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
+/* Zahl für ein Textfeld vorbelegen: deutsches Komma, ohne Tausenderpunkt
+   (den würde num() beim Zurücklesen als Dezimaltrenner missverstehen). */
+const commaNum = (v) => String(v).replace('.', ',');
 const money = (v) => (v < 0 ? '−' : '') + nfa.format(Math.abs(v)) + ' €';
 const signed = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + nfa.format(Math.abs(v)) + ' €';
 const cls = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
@@ -414,7 +417,8 @@ function renderHome() {
 
   $('#rollGrid').innerHTML = TYPE_KEYS.map((k) => {
     const b = bankroll(k), pr = totalProfit(k), n = sessionsOf(k).length;
-    return `<div class="roll">
+    // Antippen öffnet die Bankroll mit Ein-/Auszahlungen, wie in den anderen Designs.
+    return `<div class="roll" data-roll-open="${k}" role="button" tabindex="0">
       <div class="roll-name">${TYPES[k].label}</div>
       <div class="roll-val">${money(b)}</div>
       <div class="roll-delta ${cls(pr)}">${n ? signed(pr) : '—'}</div>
@@ -1402,8 +1406,8 @@ function openStatFilter() {
 
     <div class="sec-title">Buy-in-Bereich</div>
     <div class="form-grid two" style="margin-bottom:16px">
-      <label>Von<input type="number" inputmode="decimal" id="sfBuyinMin" placeholder="0" value="${statF.buyinMin || ''}"></label>
-      <label>Bis<input type="number" inputmode="decimal" id="sfBuyinMax" placeholder="∞" value="${statF.buyinMax || ''}"></label>
+      <label>Von<input type="text" inputmode="decimal" autocomplete="off" id="sfBuyinMin" placeholder="0" value="${statF.buyinMin ? commaNum(statF.buyinMin) : ''}"></label>
+      <label>Bis<input type="text" inputmode="decimal" autocomplete="off" id="sfBuyinMax" placeholder="∞" value="${statF.buyinMax ? commaNum(statF.buyinMax) : ''}"></label>
     </div>
 
     ${orte.length ? `<div class="sec-title">Ort <span class="muted">(einer davon reicht)</span></div>
@@ -1601,6 +1605,9 @@ function openSheet(title, html, saveFn, saveLabel, compact) {
   $('#sheetBody').innerHTML = html;
   $('#sheetBody').onclick = null;         // Handler des vorherigen Sheets verwerfen
   $('#sheetCancel').onclick = closeSheet; // ggf. überschriebenes Abbrechen zurücksetzen
+  // Auch den Text: der Assistent hinterlässt sonst „Zurück“ im nächsten Sheet.
+  // Eine reine Ansicht ohne Sichern hat nichts abzubrechen, sie wird geschlossen.
+  $('#sheetCancel').textContent = saveFn || compact ? 'Abbrechen' : 'Schließen';
   sheetSaveFn = saveFn || null;
   const btn = $('#sheetSave');
   btn.classList.toggle('hidden', !saveFn);
@@ -1734,8 +1741,8 @@ function infoSheet(title, text, back) {
 function askText(title, label, opts, onOk, back) {
   opts = opts || {};
   openSheet(title, `
-    <label>${esc(label)}<input id="dlg_in" ${opts.numeric ? 'type="number" inputmode="decimal" step="any"' : 'autocomplete="off"'}
-      placeholder="${esc(opts.placeholder || '')}" value="${esc(opts.value == null ? '' : opts.value)}"></label>
+    <label>${esc(label)}<input id="dlg_in" ${opts.numeric ? 'type="text" inputmode="decimal"' : ''} autocomplete="off" enterkeyhint="done"
+      placeholder="${esc(opts.placeholder || '')}" value="${esc(opts.value == null ? '' : opts.numeric ? commaNum(opts.value) : opts.value)}"></label>
   `, () => onOk($('#dlg_in').value), opts.okLabel || 'Übernehmen', true);
   if (back) $('#sheetCancel').onclick = back;
   const inp = $('#dlg_in');
@@ -2756,7 +2763,7 @@ function openBankroll(k) {
     </div>
     <div class="sec-title">Ein-/Auszahlung buchen</div>
     <div class="form-grid two" style="margin-bottom:10px">
-      <label>Betrag (€)<input id="tx_amt" type="number" inputmode="decimal" step="any" placeholder="200"></label>
+      <label>Betrag (€)<input id="tx_amt" type="text" inputmode="decimal" autocomplete="off" placeholder="200"></label>
       <label>Notiz<input id="tx_note" placeholder="Einzahlung"></label>
     </div>
     <div class="btn-row" style="margin-bottom:18px">
@@ -2768,7 +2775,7 @@ function openBankroll(k) {
         <span>${esc(t.note || 'Buchung')}</span>
         <span class="c">${fmtDate(t.date)}</span>
         <span class="v ${cls(num(t.amount))}">${signed(num(t.amount))}
-          <button class="link" data-txdel="${t.id}" style="padding:0 0 0 8px">✕</button></span>
+          <button class="link" data-txdel="${t.id}" style="padding:6px 4px 6px 12px" aria-label="Buchung löschen">✕</button></span>
       </div>`).join('') : '<div class="empty" style="padding:14px">Keine Buchungen</div>'}</div>
   `, null);
   sheetKind = 'bankroll:' + k;
@@ -2783,8 +2790,13 @@ function openBankroll(k) {
   $('#txOut').onclick = () => book(-1);
   $('#sheetBody').onclick = (e) => {
     const b = e.target.closest('[data-txdel]'); if (!b) return;
-    db.txns = db.txns.filter((t) => t.id !== b.dataset.txdel);
-    save(); openBankroll(k); render();
+    // Ein Tipp auf das kleine ✕ passiert leicht aus Versehen — und weg wäre
+    // die Buchung ohne Rückweg. Deshalb wie bei Sessions erst nachfragen.
+    const t = db.txns.find((x) => x.id === b.dataset.txdel); if (!t) return;
+    askSheet('Buchung löschen', `${signed(num(t.amount))} · ${t.note || 'Buchung'} · ${fmtDate(t.date)}`, 'Löschen', () => {
+      db.txns = db.txns.filter((x) => x.id !== t.id);
+      save(); openBankroll(k); render(); toast('Buchung gelöscht');
+    }, () => openBankroll(k), true);
   };
 }
 
@@ -2808,8 +2820,8 @@ function openStartBankroll(first) {
     <label>Stichtag<input id="sb_date" type="datetime-local" value="${localISO(d0)}"></label>
     <div class="form-grid" style="margin-top:12px">
       ${TYPE_KEYS.map((k) => `<label>${TYPES[k].em} ${TYPES[k].label} (€)
-        <input id="sb_${k}" type="number" inputmode="decimal" step="any" placeholder="0"
-          value="${startTxn(k) ? num(startTxn(k).amount) : ''}"></label>`).join('')}
+        <input id="sb_${k}" type="text" inputmode="decimal" autocomplete="off" placeholder="0"
+          value="${startTxn(k) ? commaNum(num(startTxn(k).amount)) : ''}"></label>`).join('')}
     </div>
     <div class="hint" style="margin-top:10px">Leer lassen heißt: bei null anfangen.<br>
       Alles bleibt auf diesem Gerät — kein Konto, keine Cloud, niemand sieht Deine Zahlen.</div>
@@ -3699,11 +3711,22 @@ applyTheme(db.theme);
 wire();
 wireBack();
 renderSlots();
+/* App-Shortcuts aus dem Manifest (langer Druck aufs Icon): ?aktion=neu
+   öffnet sofort die Erfassung, ?ansicht=… springt in einen Tab. Danach wird
+   die Adresse bereinigt, sonst landet ein Neuladen wieder im Shortcut. */
+const shortcut = new URLSearchParams(location.search);
+if (shortcut.has('aktion') || shortcut.has('ansicht')) {
+  try { history.replaceState(history.state, '', location.pathname); } catch (e) { /* egal */ }
+  sessionStorage.removeItem(RESUME_KEY);
+}
 const resume = readResume();
 applyResume(resume);
-nav(resume && TITLES[resume.view] ? resume.view : 'home');
+const startView = TITLES[shortcut.get('ansicht')] ? shortcut.get('ansicht') : null;
+nav(startView || (resume && TITLES[resume.view] ? resume.view : 'home'));
 if (resume) window.scrollTo(0, resume.scroll || 0);
-if (!(resume && restoreSheet(resume.sheet))) {
+if (shortcut.get('aktion') === 'neu' && (db.setup || db.sessions.length || db.txns.length)) {
+  db.live ? openLive() : newSession();
+} else if (!(resume && restoreSheet(resume.sheet))) {
   // Nach einem Neuladen mit zugeklapptem Sheet bleibt es zu — auch die
   // laufende Session springt dann nicht von selbst wieder auf.
   if (db.live && !resume) openLive();
