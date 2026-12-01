@@ -854,20 +854,6 @@ fieldset{border:0;padding:0;margin:0}
 .wiz-dot{width:7px;height:7px;border-radius:50%;background:var(--line);transition:background var(--fast)}
 .wiz-dot.on{background:var(--accent);width:18px;border-radius:var(--r-pill)}
 .wiz-dot.done{background:var(--accent-line)}
-.wiz-typepick{grid-template-columns:1fr;gap:10px;margin-top:4px}
-.wiz-typepick button{flex-direction:row;justify-content:flex-start;gap:12px;padding:18px 16px}
-.wiz-typepick .em{font-size:26px;flex:none}
-
-/* Die Frage des Schritts — pro Seite steht genau eine da, deshalb darf sie
-   die Rolle der Überschrift übernehmen. */
-.wiz-q{font-family:var(--font-display);font-size:18.5px;font-weight:650;
-  line-height:1.32;margin:0 2px 16px}
-
-/* Zweizeilige Auswahl (Live / nachträglich) */
-.wiz-opt{display:flex;flex-direction:column;gap:3px;text-align:left;min-width:0}
-.wiz-opt b{font-size:14.5px;font-weight:650}
-.wiz-opt small{font-size:11.5px;color:var(--muted);font-weight:500;line-height:1.4}
-
 /* Auswahl als Chips: ein Tipp genügt, um weiterzukommen */
 .chippick{display:flex;flex-wrap:wrap;gap:8px}
 .chippick button{
@@ -878,24 +864,6 @@ fieldset{border:0;padding:0;margin:0}
 .chippick button:active{transform:scale(.96)}
 .chippick button.on{border-color:var(--accent);background:var(--accent-soft)}
 .chippick .chip-add{color:var(--muted);font-weight:550}
-
-/* Zusammenfassung am Ende — jede Zeile führt zurück zu ihrem Schritt */
-.wiz-sum{display:flex;flex-direction:column;background:var(--surface);
-  border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
-.wiz-sum-row{
-  display:flex;align-items:center;gap:10px;padding:12px 14px;text-align:left;
-  background:none;border-bottom:1px solid var(--line);
-  transition:background var(--fast);
-}
-.wiz-sum-row:last-child{border-bottom:0}
-.wiz-sum-row:active{background:var(--surface-2)}
-.wiz-sum-row .k{flex:none;font-size:12px;color:var(--muted);font-weight:550;min-width:36%}
-.wiz-sum-row .v{flex:1;min-width:0;font-size:14px;font-weight:600;text-align:right;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Nicht „.empty" — das ist schon der Hinweis für leere Listen (s.o.) und
-   brächte hier seine 30px Innenabstand mit. */
-.wiz-sum-row .v.unset{color:var(--muted);font-weight:500}
-.wiz-sum-row .ed{flex:none;font-size:12px;color:var(--muted)}
 
 /* ── Foto-Anhang ────────────────────────────────────────────── */
 .photofield{margin-top:2px}
@@ -1295,7 +1263,6 @@ fieldset{border:0;padding:0;margin:0}
 :root[data-theme="playcard"] .list-full .row,
 :root[data-theme="playcard"] .note,
 :root[data-theme="playcard"] .imp-row,
-:root[data-theme="playcard"] .wiz-sum,
 :root[data-theme="playcard"] .notice,
 :root[data-theme="playcard"] .mb-detail{
   background:var(--pc-cardbg);border:1px solid var(--pc-edge);box-shadow:var(--pc-cardshadow);
@@ -1637,4 +1604,140 @@ body.wr-on{overflow:hidden}
    ohne diese Ausnahme würde die Regel oben alle Folien sofort durchschalten. */
 @media(prefers-reduced-motion:reduce){
   .wr-bars .run i{animation-duration:var(--wr-ms,7s) !important}
+}
+
+/* ── Session-Assistent: Beleg ───────────────────────────────────
+   Eine Frage pro Seite, darunter die Antwort wie auf einem Kassenbeleg:
+   der Hauptbetrag groß auf einer Linie, Nebenwerte als Belegzeilen,
+   am Ende der ganze Beleg mit dem Saldo. Nur Tokens, damit es in jedem
+   Design und Farbschema trägt. Steht am Dateiende, weil die Designs
+   `input` mit gleicher Spezifität umfärben (Spielkarte: Papierfläche). */
+:root[data-theme="playcard"]{--wz-q-weight:400}   /* DM Serif hat nur einen Schnitt */
+
+.wz{display:flex;flex-direction:column}
+
+/* Fortschritt: Zähler und eine Linie */
+.wz-prog{display:flex;align-items:center;gap:12px;margin:0 0 22px}
+.wz-prog-n{flex:none;font-family:var(--font-num);font-size:13px;color:var(--muted);
+  font-variant-numeric:tabular-nums}
+.wz-prog-n b{color:var(--text);font-weight:700}
+.wz-prog-bar{flex:1;height:2px;background:var(--line);position:relative;overflow:hidden;border-radius:1px}
+.wz-prog-bar i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);
+  transition:width .36s var(--ease)}
+
+/* Die Frage trägt die Seite */
+.wz-q{font-family:var(--font-display);font-size:27px;line-height:1.14;
+  font-weight:var(--wz-q-weight,680);letter-spacing:-.012em;color:var(--text);
+  margin:0 0 26px;text-wrap:balance}
+
+.wz-note{font-size:13.5px;line-height:1.5;color:var(--muted);margin:12px 0 0;max-width:46ch}
+
+/* Weiter: unter dem Feld statt oben rechts */
+.wz .wz-go{margin-top:28px;min-height:52px;font-size:16px;border-radius:var(--r-sm)}
+
+/* Auswahl (Art, Erfassung): große Zeilen statt Kacheln mit Emoji */
+.wz-opts{display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.wz-opt{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:5px;
+  min-height:76px;padding:18px 8px 18px 18px;text-align:left;background:none;
+  border:0;border-bottom:1px solid var(--line);color:var(--text);
+  transition:background var(--fast)}
+.wz-opt:active{background:var(--surface-2)}
+.wz-opt-t{font-family:var(--font-display);font-size:22px;line-height:1.15;
+  font-weight:var(--wz-q-weight,650)}
+.wz-opt-n{font-size:14px;line-height:1.4;color:var(--muted)}
+/* Vorauswahl: Strich am Rand, wie die Markierung am Belegrand */
+.wz-opt::before{content:'';position:absolute;left:0;top:18px;bottom:18px;width:3px;
+  border-radius:2px;background:transparent}
+.wz-opt.on::before{background:var(--accent)}
+
+/* Chips: Kacheln für kurze Werte, Liste für Namen */
+.wz .chippick.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.wz .chippick.tiles.narrow{grid-template-columns:repeat(4,minmax(0,1fr))}
+.wz .chippick.tiles button{
+  min-height:58px;padding:8px 4px;border:1px solid var(--line);border-radius:var(--r-sm);
+  background:var(--surface);font-family:var(--font-num);font-size:18px;font-weight:600;
+  font-variant-numeric:tabular-nums;letter-spacing:-.01em;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.wz .chippick.tiles button.on{border-color:var(--accent);background:var(--accent-soft);
+  box-shadow:inset 0 0 0 1px var(--accent)}
+.wz .chippick.tiles .chip-add{grid-column:1/-1;min-height:50px;font-family:var(--font-ui);
+  font-size:15px;font-weight:550;color:var(--text-2);background:none;border-style:dashed}
+
+.wz .chippick.rows{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--line)}
+.wz .chippick.rows button{
+  position:relative;min-height:56px;padding:14px 8px 14px 18px;border:0;border-radius:0;
+  border-bottom:1px solid var(--line);background:none;text-align:left;font-size:17px;
+  font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wz .chippick.rows button:active{transform:none;background:var(--surface-2)}
+.wz .chippick.rows button::before{content:'';position:absolute;left:0;top:14px;bottom:14px;
+  width:3px;border-radius:2px;background:transparent}
+.wz .chippick.rows button.on{background:none;font-weight:700}
+.wz .chippick.rows button.on::before{background:var(--accent)}
+.wz .chippick.rows .chip-add{color:var(--text-2)}
+.wz .pick-new{margin-top:14px}
+
+/* Hauptbetrag: groß auf einer Linie, kein Kasten */
+.wz-amount{display:block;margin:0;font-size:14px;font-weight:550;color:var(--muted);letter-spacing:0}
+.wz-amount-l{display:block;margin-bottom:2px}
+.wz-amount-row{display:flex;align-items:baseline;gap:10px;
+  border-bottom:2px solid var(--line);transition:border-color var(--fast)}
+.wz-amount-row:focus-within{border-color:var(--accent)}
+.wz .wz-amount input{
+  flex:1;min-width:0;width:auto;padding:2px 0 8px;border:0;border-radius:0;background:none;
+  box-shadow:none;font-family:var(--font-num);font-size:52px;line-height:1.1;font-weight:650;
+  font-variant-numeric:tabular-nums;letter-spacing:-.025em;color:var(--text)}
+.wz .wz-amount input:focus{box-shadow:none}
+.wz .wz-in::placeholder{color:color-mix(in srgb,var(--muted) 55%,transparent)}
+.wz-amount .wz-unit{font-size:26px}
+.wz-unit{flex:none;font-family:var(--font-num);color:var(--muted);font-weight:500}
+
+/* Belegzeilen: Bezeichnung links, Wert rechts, gestrichelt getrennt */
+.wz-lines{display:flex;flex-direction:column;border-top:1px dashed var(--line);margin-top:22px}
+.wz-lines-top{margin:0 0 26px}
+.wz-line{display:flex;flex-direction:row;align-items:center;gap:8px;min-height:58px;
+  border-bottom:1px dashed var(--line);font-size:15.5px;font-weight:500;color:var(--text-2);letter-spacing:0}
+.wz-line-l{flex:1;min-width:0}
+.wz .wz-line input{
+  flex:none;width:5.2ch;padding:8px 2px;border:0;border-radius:0;background:none;box-shadow:none;
+  text-align:right;font-family:var(--font-num);font-size:22px;font-weight:650;
+  font-variant-numeric:tabular-nums;color:var(--text)}
+.wz .wz-line input:focus{box-shadow:inset 0 -2px 0 var(--accent)}
+.wz .wz-line input.wz-short{width:3.2ch}
+.wz .wz-line input.wz-date{width:auto;max-width:62%;font-family:var(--font-ui);font-size:16px;font-weight:600}
+.wz-line .wz-unit{font-size:15px;min-width:1.6ch}
+
+/* Vorzeichen beim Casino-Ergebnis */
+.wz .wz-sign{margin-bottom:26px}
+.wz .wz-sign button{min-height:44px;font-size:15px}
+
+/* Gegner, Tags, Notizen: die Frage sagt schon, worum es geht */
+.wz-opp > .sec-title{display:none}
+.wz .sec-title{text-transform:none;letter-spacing:0;font-size:14px;font-weight:600;
+  color:var(--text-2);margin:22px 0 10px}
+.wz > .sec-title:first-of-type{margin-top:0}
+.wz .tagbox{gap:8px}
+.wz .tag{padding:10px 14px;font-size:14.5px;border-radius:var(--r-sm);min-height:42px}
+.wz .addrow{margin-top:14px}
+.wz-notes{margin-top:22px;font-size:14px;font-weight:600;color:var(--text-2);letter-spacing:0}
+
+/* Zusammenfassung: der Beleg. Unterkante gezackt wie abgerissen. */
+.wz-bill{display:flex;flex-direction:column;padding:4px 18px 22px;background:var(--surface);
+  border:1px solid var(--line);border-bottom:0;border-radius:var(--r-sm) var(--r-sm) 0 0;
+  -webkit-mask:conic-gradient(from -45deg at bottom,transparent,black 1deg 89deg,transparent 90deg) 50%/14px 100%;
+  mask:conic-gradient(from -45deg at bottom,transparent,black 1deg 89deg,transparent 90deg) 50%/14px 100%}
+.wz-bill-row{display:flex;align-items:baseline;gap:14px;width:100%;min-height:46px;padding:12px 0;
+  background:none;border:0;border-bottom:1px dashed var(--line);text-align:left;color:var(--text)}
+.wz-bill-row:active{background:var(--surface-2)}
+.wz-bill-row .k{flex:none;max-width:48%;font-size:14px;color:var(--muted)}
+.wz-bill-row .v{flex:1;min-width:0;text-align:right;font-family:var(--font-num);font-size:15.5px;
+  font-weight:600;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wz-bill-row .v.unset{color:var(--muted);font-weight:400;font-family:var(--font-ui)}
+.wz-bill-total{display:flex;align-items:baseline;justify-content:space-between;gap:14px;
+  margin-top:-1px;padding:16px 0 4px;border-top:3px double var(--text)}
+.wz-bill-total .k{font-size:15px;font-weight:650;color:var(--text)}
+.wz-bill-total .v{font-family:var(--font-num);font-size:32px;line-height:1.1;font-weight:700;
+  font-variant-numeric:tabular-nums;letter-spacing:-.02em;white-space:nowrap}
+
+@media(prefers-reduced-motion:reduce){
+  .wz-prog-bar i{transition:none}
 }
