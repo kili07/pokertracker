@@ -1,6 +1,6 @@
 /* Service Worker — App offline verfügbar halten.
    Bei jeder Änderung an den Dateien CACHE hochzählen. */
-const CACHE = 'pokertracker-v23';
+const CACHE = 'pokertracker-v24';
 const ASSETS = [
   './',
   './index.html',
@@ -44,7 +44,9 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(
-    caches.match(e.request).then((hit) => {
+    // Seitenaufrufe mit Parametern (App-Shortcuts wie ?aktion=neu) bekommen
+    // offline die gecachte Startseite, statt ins Leere zu laufen.
+    caches.match(e.request, { ignoreSearch: e.request.mode === 'navigate' }).then((hit) => {
       const net = fetch(e.request).then((res) => {
         if (res && res.ok) caches.open(CACHE).then((c) => c.put(e.request, res.clone()));
         return res;

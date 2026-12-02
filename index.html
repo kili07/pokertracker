@@ -188,8 +188,8 @@
     <div class="card">
       <div class="card-head"><h2>Pot Odds</h2></div>
       <div class="form-grid two">
-        <label>Pot (vor Einsatz)<input type="number" inputmode="decimal" id="poPot" placeholder="100"></label>
-        <label>Zu callen<input type="number" inputmode="decimal" id="poBet" placeholder="50"></label>
+        <label>Pot (vor Einsatz)<input type="text" inputmode="decimal" autocomplete="off" enterkeyhint="next" id="poPot" placeholder="100"></label>
+        <label>Zu callen<input type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" id="poBet" placeholder="50"></label>
       </div>
       <div class="podds" id="poOut">Benötigte Equity: <b>–</b></div>
     </div>
@@ -218,11 +218,21 @@
 <div class="sheet hidden" id="sheet">
   <div class="sheet-grip"></div>
   <div class="sheet-head">
-    <button class="link" id="sheetCancel">Abbrechen</button>
+    <!-- Zurück nur, wenn es einen vorigen Schritt gibt (setSheetBack) -->
+    <button class="sh-back hidden" id="sheetBack" aria-label="Zurück">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
     <strong id="sheetTitle">Neue Session</strong>
-    <button class="link strong" id="sheetSave">Sichern</button>
+    <!-- Rotes X statt „Abbrechen“: schließt oder führt zum vorigen Dialog -->
+    <button class="sh-x" id="sheetCancel" aria-label="Schließen">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <div class="sheet-body" id="sheetBody"></div>
+  <!-- Hauptaktion unten in Daumennähe, als Blickfang -->
+  <div class="sheet-foot hidden" id="sheetFoot">
+    <button class="cta" id="sheetSave">Sichern</button>
+    <!-- Unter dem Hauptknopf: Nebenaktion („Unverändert“), Tastatur-Notausgang, Hinweis -->
+    <div class="sheet-foot-x hidden" id="sheetFootX"></div>
+  </div>
 </div>
 
 <!-- ── KARTENWÄHLER ───────────────────────────────────────── -->

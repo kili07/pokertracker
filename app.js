@@ -9,7 +9,7 @@
 const KEY = 'pokertracker.v1';
 /* Bei jeder Änderung hochzählen — wird in den Einstellungen angezeigt,
    damit sich auf dem Handy prüfen lässt, welche Fassung wirklich läuft. */
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.9.0';
 
 /* Darstellung. `bar` ist die Hintergrundfarbe des Themes und landet im
    <meta name="theme-color">, damit die Systemleiste des Handys mitzieht —
@@ -76,7 +76,7 @@ const blank = () => ({
   txns: [],       // {id,type,date,amount,note,kind?}   Ein-/Auszahlungen
   live: null,     // laufende Session
   tags: ['Gut gespielt', 'Tilt', 'Müde', 'Guter Tisch', 'Schwerer Tisch'],
-  players: [],    // {id,name,style,loose,aggro,traits,notes:[{id,date,text,sessionId}]}
+  players: [],    // {id,name,style,loose,aggro,traits,looks,notes:[{id,date,text,sessionId}]}
   playerTags: ['Callt zu viel', 'Foldet zu viel', '3-Bettet light', 'Bluffed oft',
     'Limpt', 'Tiltet schnell', 'Spielt Position', 'Overbets', 'Nur Premium'],
   theme: 'midnight',   // Darstellung, siehe THEMES
@@ -92,10 +92,15 @@ const blank = () => ({
      aus den gespeicherten Sessions plus dem, was hier von Hand dazukommt. */
   locations: { cash: [], mtt: [], casino: [] },
   stakesList: [],      // eigene Stakes zusätzlich zu STAKES_PRESETS
+  /* Vorlagen: fertig ausgefüllte Sessions ohne Ergebnis, ein Tipp startet.
+     {id, name, type, data:{stakes,location,buyin,…}, stackEvery, used} */
+  templates: [],
   defaults: {          // Vorbelegung neuer Sessions
     type: 'cash',
     stakes: '',
     location: { cash: '', mtt: '', casino: '' },
+    buyin: 20,         // Cash-Buy-in, vorausgewählt im Betragswähler
+    stackEvery: 30,    // Stack-Abfrage alle … Minuten, 0 = aus
   },
 });
 
@@ -133,6 +138,7 @@ function normalize(src) {
     if (!p.id) p.id = uid();
     if (!Array.isArray(p.notes)) p.notes = [];
     if (!Array.isArray(p.traits)) p.traits = [];
+    if (!Array.isArray(p.looks)) p.looks = [];      // Aussehen (Cap, Brille …) für Gegner ohne Namen
   });
 
   const loc = d.locations && typeof d.locations === 'object' ? d.locations : {};
@@ -145,7 +151,12 @@ function normalize(src) {
     type: TYPE_KEYS.includes(def.type) ? def.type : 'cash',
     stakes: def.stakes || '',
     location: {},
+    buyin: num(def.buyin) > 0 ? num(def.buyin) : base.defaults.buyin,
+    stackEvery: [0, 30, 60].includes(Number(def.stackEvery)) ? Number(def.stackEvery) : base.defaults.stackEvery,
   };
+  d.templates = (Array.isArray(d.templates) ? d.templates : [])
+    .filter((t) => t && TYPE_KEYS.includes(t.type) && t.data && typeof t.data === 'object')
+    .map((t) => Object.assign({}, t, { id: t.id || uid(), name: String(t.name || ''), stackEvery: Number(t.stackEvery) || 0 }));
   TYPE_KEYS.forEach((k) => { d.defaults.location[k] = defLoc[k] || ''; });
 
   if (!THEMES[d.theme]) d.theme = 'midnight';
@@ -205,7 +216,11 @@ const nf0 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 });
 const nf2 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nfa = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 });
 
-const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
+// Typografisches Minus (−) wie in den Platzhaltern zählt mit, sonst wird −20 zu 0.
+const num = (v) => { const n = parseFloat(String(v).replace('\u2212', '-').replace(',', '.')); return isFinite(n) ? n : 0; };
+/* Zahl für ein Textfeld vorbelegen: deutsches Komma, ohne Tausenderpunkt
+   (den würde num() beim Zurücklesen als Dezimaltrenner missverstehen). */
+const commaNum = (v) => String(v).replace('.', ',');
 const money = (v) => (v < 0 ? '−' : '') + nfa.format(Math.abs(v)) + ' €';
 const signed = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + nfa.format(Math.abs(v)) + ' €';
 const cls = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
@@ -249,7 +264,7 @@ function toast(msg) {
 /* ── Session-Mathematik ─────────────────────────────────────── */
 function invested(s) {
   if (s.type === 'cash') return num(s.buyin);
-  if (s.type === 'mtt') return (num(s.buyin) + num(s.fee)) * Math.max(1, num(s.entries) || 1);
+  if (s.type === 'mtt') return (num(s.buyin) + num(s.fee)) * Math.max(1, num(s.entries) || 1) + num(s.addon);
   return 0;
 }
 function returned(s) {
@@ -313,6 +328,97 @@ function addPlayerNote(pid, text, sessionId) {
   const p = playerById(pid); if (!p || !String(text).trim()) return;
   p.notes.push({ id: uid(), date: new Date().toISOString(), text: String(text).trim(), sessionId: sessionId || null });
   save();
+}
+
+/* ── Gegner ohne Namen ──────────────────────────────────────────
+   Am Tisch kennt man den Namen meist nicht, wohl aber Typ und Aussehen.
+   Daraus entsteht ein vorläufiger Name („Sitz 3 (Cap, Maniac)“), der
+   Gegner ist trotzdem ein normaler Spieler: beim nächsten Mal steht er
+   unter den bekannten, und der echte Name lässt sich im Profil nachtragen. */
+const PLAYER_LOOKS = ['Cap', 'Brille', 'Bart', 'Hoodie', 'Kopfhörer', 'Tattoo'];
+const dfHM = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
+
+function anonName(seat, style, looks) {
+  const typ = style && style !== 'unknown' ? styleLabel(style) : '';
+  const bits = [...(looks || []), typ].filter(Boolean).join(', ');
+  if (seat) return bits ? `Sitz ${seat} (${bits})` : `Sitz ${seat}`;
+  return bits;
+}
+
+/** Zwei Fremde mit Cap am selben Sitz sind nicht dieselbe Person, deshalb
+    bekommt ein schon vergebener Name eine Zahl statt den alten Spieler. */
+function createAnonPlayer(seat, style, looks, typed) {
+  const base = String(typed || '').trim() || anonName(seat, style, looks) || 'Gegner';
+  if (typed) {
+    // Getippter Name: wer schon existiert, ist gemeint (wie bisher).
+    const hit = db.players.find((p) => p.name.toLowerCase() === base.toLowerCase());
+    if (hit) return hit;
+  }
+  let name = base, i = 2;
+  while (db.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) name = `${base} ${i++}`;
+  const p = findOrCreatePlayer(name);
+  p.style = P_STYLES[style] ? style : 'unknown';
+  p.looks = [...(looks || [])];
+  save();
+  return p;
+}
+
+/** Kurzer Text für den runden Platz am Tisch: der Typ statt eines Emojis. */
+const styleShort = (k) => (P_STYLES[k] && k !== 'unknown' ? styleLabel(k) : '?');
+/** Am Sitz reicht „Cap, Brille“: die Sitznummer zeigt der Platz selbst. */
+const seatName = (p) => (p.looks && p.looks.length && /^Sitz \d+/.test(p.name) ? p.looks.join(', ') : p.name);
+
+/* Beobachtungs-Bausteine: die Liste aus den Einstellungen, grob nach
+   Preflop und Postflop sortiert. Eigene Bausteine, die in kein Muster
+   passen, landen unter „Allgemein“; bleibt nur eine Gruppe, entfällt
+   die Einteilung ganz. */
+function obsGroups() {
+  const pre = /limp|3-?bet|4-?bet|open|rais|premium|preflop|steal|squeez|straddle/i;
+  const post = /flop|turn|river|bluff|overbet|c-?bet|check|donk|float|call|fold|showdown|slowplay/i;
+  const g = { Preflop: [], Postflop: [], Allgemein: [] };
+  db.playerTags.forEach((t) => g[pre.test(t) ? 'Preflop' : post.test(t) ? 'Postflop' : 'Allgemein'].push(t));
+  const used = Object.keys(g).filter((k) => g[k].length);
+  return used.length > 1 ? used.map((k) => [k, g[k]]) : [['Beobachtung', db.playerTags]];
+}
+function obsChipsHTML(id) {
+  return `<div id="${id}">${obsGroups().map(([lbl, tags]) => `<div class="r4-lbl">${esc(lbl)}</div>
+    <div class="chippick flow">${tags.map((t) =>
+      `<button type="button" data-obs="${esc(t)}">${esc(t)}</button>`).join('')}</div>`).join('')}</div>`;
+}
+const obsPicked = (id) => $$('#' + id + ' button.on').map((b) => b.dataset.obs);
+
+/** Typ (einer) und Aussehen (mehrere) für einen neuen Gegner. */
+function newOppFieldsHTML(id, style, looks) {
+  return `<div class="r4-lbl">Typ</div>
+    <div class="chippick flow" id="${id}_style">${P_STYLE_KEYS.filter((k) => k !== 'unknown').map((k) =>
+      `<button type="button" data-st="${k}"${k === style ? ' class="on"' : ''}>${esc(styleLabel(k))}</button>`).join('')}</div>
+    <div class="r4-lbl">Erkennbar an</div>
+    <div class="chippick flow" id="${id}_looks">${PLAYER_LOOKS.map((l) =>
+      `<button type="button" data-look="${esc(l)}"${(looks || []).includes(l) ? ' class="on"' : ''}>${esc(l)}</button>`).join('')}</div>`;
+}
+/** Tipp in Typ oder Aussehen verarbeiten; true, wenn er dorthin gehörte.
+    Typ: ein zweiter Tipp nimmt ihn wieder weg, sonst gäbe es kein „unbekannt“.
+    Als Funktion für Delegation, weil der Tisch sein HTML ständig neu baut. */
+function toggleNewOpp(e, id) {
+  const st = e.target.closest('#' + id + '_style [data-st]');
+  if (st) {
+    const was = st.classList.contains('on');
+    $$('#' + id + '_style button').forEach((x) => x.classList.remove('on'));
+    if (!was) st.classList.add('on');
+    return true;
+  }
+  const lk = e.target.closest('#' + id + '_looks [data-look]');
+  if (lk) { lk.classList.toggle('on'); return true; }
+  return false;
+}
+function wireNewOppFields(id, onChange) {
+  [$('#' + id + '_style'), $('#' + id + '_looks')].forEach((box) => {
+    if (box) box.onclick = (e) => { if (toggleNewOpp(e, id) && onChange) onChange(); };
+  });
+}
+function readNewOpp(id) {
+  const st = $('#' + id + '_style button.on');
+  return { style: st ? st.dataset.st : 'unknown', looks: $$('#' + id + '_looks button.on').map((b) => b.dataset.look) };
 }
 
 /** Kennzahlen eines Gegners: wie oft zusammen gespielt, wie Du dabei abgeschnitten hast. */
@@ -414,7 +520,8 @@ function renderHome() {
 
   $('#rollGrid').innerHTML = TYPE_KEYS.map((k) => {
     const b = bankroll(k), pr = totalProfit(k), n = sessionsOf(k).length;
-    return `<div class="roll">
+    // Antippen öffnet die Bankroll mit Ein-/Auszahlungen, wie in den anderen Designs.
+    return `<div class="roll" data-roll-open="${k}" role="button" tabindex="0">
       <div class="roll-name">${TYPES[k].label}</div>
       <div class="roll-val">${money(b)}</div>
       <div class="roll-delta ${cls(pr)}">${n ? signed(pr) : '—'}</div>
@@ -1133,10 +1240,9 @@ function renderPlayers() {
     if (st.last) bits.push(fmtDate(st.last));
     if (p.notes.length) bits.push(`${p.notes.length} Notiz${p.notes.length === 1 ? '' : 'en'}`);
     return `<button class="row" data-player="${p.id}">
-      <span class="pl-em">${styleOf(p).em}</span>
       <span class="row-main">
         <span class="row-t">${esc(p.name)}</span>
-        <span class="row-s">${bits.join(' · ')}</span>
+        <span class="row-s">${bits.join(', ')}</span>
       </span>
       <span class="row-v ${st.n ? cls(st.profit) : ''}">${st.n ? signed(st.profit) : '—'}</span>
     </button>`;
@@ -1149,11 +1255,12 @@ function readPlayerForm(p) {
   const name = $('#pl_name');
   if (!name) return;
   p.name = name.value.trim() || p.name;
-  const st = $('#pl_style .tag.on');
+  const st = $('#pl_style button.on');
   p.style = st ? st.dataset.st : 'unknown';
   p.loose = num($('#pl_loose').value);
   p.aggro = num($('#pl_aggro').value);
-  p.traits = $$('#pl_traits .tag.on').map((b) => b.dataset.tag);
+  p.traits = $$('#pl_traits button.on').map((b) => b.dataset.tag);
+  p.looks = $$('#pl_looks button.on').map((b) => b.dataset.look);
 }
 
 function openPlayer(id) {
@@ -1161,25 +1268,31 @@ function openPlayer(id) {
   const st = playerStats(id);
   const notes = [...p.notes].sort((a, b) => new Date(b.date) - new Date(a.date));
 
+  // Neue Notizen kommen aus Bausteinen wie am Tisch; der Name bleibt als
+  // Textfeld stehen, weil er der Notausgang für den echten Namen ist.
   openSheet(p.name, `
-    <label>Name<input id="pl_name" value="${esc(p.name)}"></label>
+    <label>Name<input id="pl_name" value="${esc(p.name)}" autocomplete="off"></label>
 
-    <div class="sec-title" style="margin-top:16px">Spielertyp</div>
-    <div class="tagbox" id="pl_style">${P_STYLE_KEYS.map((k) =>
-      `<button type="button" class="tag ${k === (p.style || 'unknown') ? 'on' : ''}" data-st="${k}">${P_STYLES[k].em} ${esc(styleLabel(k))}</button>`).join('')}</div>
+    <div class="r4-lbl">Spielertyp</div>
+    <div class="chippick flow" id="pl_style">${P_STYLE_KEYS.map((k) =>
+      `<button type="button" data-st="${k}"${k === (p.style || 'unknown') ? ' class="on"' : ''}>${esc(styleLabel(k))}</button>`).join('')}</div>
 
-    <div class="sec-title" style="margin-top:16px">Einschätzung</div>
+    <div class="r4-lbl">Erkennbar an</div>
+    <div class="chippick flow" id="pl_looks">${[...new Set([...PLAYER_LOOKS, ...(p.looks || [])])].map((l) =>
+      `<button type="button" data-look="${esc(l)}"${(p.looks || []).includes(l) ? ' class="on"' : ''}>${esc(l)}</button>`).join('')}</div>
+
+    <div class="r4-lbl">Einschätzung</div>
     <div class="scale"><span>Tight</span>
       <input type="range" id="pl_loose" min="1" max="5" step="1" value="${num(p.loose) || 3}"><span>Loose</span></div>
     <div class="scale"><span>Passiv</span>
       <input type="range" id="pl_aggro" min="1" max="5" step="1" value="${num(p.aggro) || 3}"><span>Aggro</span></div>
 
-    <div class="sec-title" style="margin-top:16px">Merkmale</div>
-    <div class="tagbox" id="pl_traits">${db.playerTags.map((t) =>
-      `<button type="button" class="tag ${(p.traits || []).includes(t) ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+    <div class="r4-lbl">Spielweise <span class="muted">(dauerhaft)</span></div>
+    <div class="chippick flow" id="pl_traits">${db.playerTags.map((t) =>
+      `<button type="button" data-tag="${esc(t)}"${(p.traits || []).includes(t) ? ' class="on"' : ''}>${esc(t)}</button>`).join('')}</div>
 
-    <div class="divider" style="margin:18px 0"></div>
-    <div class="bd" style="margin-bottom:18px">
+    <div class="r4-lbl">Zusammen</div>
+    <div class="bd r4-rows" style="margin-bottom:6px">
       <div class="bd-row"><span>Zusammen gespielt</span>
         <span class="c">${st.hours ? nfa.format(st.hours) + ' h' : ''}</span>
         <span class="v">${st.n}×</span></div>
@@ -1190,16 +1303,19 @@ function openPlayer(id) {
         <span class="v">${st.last ? fmtDate(st.last) : '—'}</span></div>
     </div>
 
-    <div class="sec-title">Notiz anhängen</div>
-    <textarea id="pl_newNote" placeholder="Was ist Dir aufgefallen?"></textarea>
-    <button class="btn btn-block" id="plAddNote" style="margin:8px 0 20px">Notiz speichern</button>
+    <div class="r4-h">Neue Beobachtung</div>
+    ${obsChipsHTML('pl_obs')}
+    <div id="pl_freeBox" class="hidden"><div class="r4-lbl">Freitext</div>
+      <textarea id="pl_newNote" placeholder="Was ist Dir aufgefallen?"></textarea></div>
+    <button type="button" class="btn btn-block" id="plAddNote" style="margin-top:12px">Beobachtung speichern</button>
+    <button type="button" class="r4-sub" id="plFree">Freitext tippen</button>
 
-    <div class="sec-title">Verlauf (${p.notes.length})</div>
-    <div class="notelist">${notes.length ? notes.map((n) => `<div class="note">
-        <div class="note-h"><span>${dfLong.format(new Date(n.date))}</span>
-          <button class="link" data-ndel="${n.id}">✕</button></div>
-        <div class="note-t">${esc(n.text)}</div></div>`).join('')
-      : '<div class="empty" style="padding:14px">Noch keine Notizen</div>'}</div>
+    <div class="r4-lbl">Verlauf (${p.notes.length})</div>
+    ${notes.length ? `<div class="r4-rows">${notes.map((n) => `<div class="r4-row">
+        <span class="k num">${fmtDate(n.date)}<small>${dfHM.format(new Date(n.date))}</small></span>
+        <span class="v">${esc(n.text)}</span>
+        <button type="button" class="link r4-del" data-ndel="${n.id}" aria-label="Notiz löschen">✕</button></div>`).join('')}</div>`
+      : '<div class="empty" style="padding:14px">Noch keine Notizen</div>'}
 
     <button class="btn btn-danger btn-block" id="plDelete" style="margin-top:20px">Gegner löschen</button>
   `, () => {
@@ -1207,23 +1323,43 @@ function openPlayer(id) {
   });
   sheetKind = 'player:' + p.id;
 
-  // Spielertyp ist einfach-, Merkmale sind mehrfach-Auswahl
-  $('#pl_style').onclick = (e) => {
-    const b = e.target.closest('[data-st]'); if (!b) return;
-    $$('#pl_style .tag').forEach((x) => x.classList.toggle('on', x === b));
+  // Spielertyp ist einfach-, Aussehen, Spielweise und Bausteine sind
+  // Mehrfachauswahl. Ein Klick-Handler für alles, wie überall in der App.
+  const obsCount = () => obsPicked('pl_obs').length + ($('#pl_newNote').value.trim() ? 1 : 0);
+  const obsLabel = () => {
+    const n = obsCount();
+    $('#plAddNote').textContent = n > 1 ? `${n} Beobachtungen speichern` : 'Beobachtung speichern';
   };
-  $('#pl_traits').onclick = (e) => {
-    const b = e.target.closest('[data-tag]'); if (!b) return;
-    b.classList.toggle('on');
+  $('#pl_newNote').oninput = obsLabel;
+  $('#sheetBody').onclick = (e) => {
+    const st = e.target.closest('#pl_style [data-st]');
+    if (st) { $$('#pl_style button').forEach((x) => x.classList.toggle('on', x === st)); return; }
+    const multi = e.target.closest('#pl_looks [data-look], #pl_traits [data-tag], #pl_obs [data-obs]');
+    if (multi) { multi.classList.toggle('on'); obsLabel(); return; }
+    if (e.target.closest('#plFree')) {
+      $('#pl_freeBox').classList.remove('hidden');
+      $('#plFree').classList.add('hidden');
+      $('#pl_newNote').focus();
+      return;
+    }
+    const del = e.target.closest('[data-ndel]');
+    if (del) {
+      readPlayerForm(p);
+      p.notes = p.notes.filter((n) => n.id !== del.dataset.ndel);
+      save(); openPlayer(p.id);
+    }
   };
 
   $('#plAddNote').onclick = () => {
-    const t = $('#pl_newNote').value.trim();
-    if (!t) { toast('Notiz ist leer'); return; }
+    const picked = obsPicked('pl_obs'), t = $('#pl_newNote').value.trim();
+    if (!picked.length && !t) { toast('Erst eine Beobachtung antippen'); return; }
     readPlayerForm(p);              // offene Änderungen nicht verlieren
-    addPlayerNote(p.id, t);
+    // Jede Beobachtung eine eigene Notiz: so lässt sich später zählen,
+    // wie oft „Callt zu viel“ vorkam, und einzeln löschen.
+    picked.forEach((x) => addPlayerNote(p.id, x));
+    if (t) addPlayerNote(p.id, t);
     openPlayer(p.id);               // Liste neu aufbauen
-    toast('Notiz angehängt');
+    toast(picked.length + (t ? 1 : 0) > 1 ? 'Beobachtungen gespeichert' : 'Beobachtung gespeichert');
   };
 
   $('#plDelete').onclick = () => {
@@ -1238,45 +1374,44 @@ function openPlayer(id) {
         save(); closeSheet(); render(); toast('Gegner gelöscht');
       }, () => openPlayer(p.id), true);
   };
-
-  $('#sheetBody').onclick = (e) => {
-    const b = e.target.closest('[data-ndel]'); if (!b) return;
-    readPlayerForm(p);
-    p.notes = p.notes.filter((n) => n.id !== b.dataset.ndel);
-    save(); openPlayer(p.id);
-  };
 }
 
-/** Gegner anlegen ohne Umweg über eine Session. */
+/** Gegner anlegen ohne Umweg über eine Session. Ohne Tastatur: Typ und
+    Aussehen ergeben den Namen, getippt wird nur über den Notausgang. */
 function newPlayerSheet() {
   openSheet('Neuer Gegner', `
-    <label>Name<input id="np_name" placeholder="z.B. Andi vom Donnerstag" autocomplete="off"></label>
-    <div class="sec-title" style="margin-top:16px">Spielertyp <span class="muted">(kannst Du später ändern)</span></div>
-    <div class="tagbox" id="np_style">${P_STYLE_KEYS.map((k) =>
-      `<button type="button" class="tag ${k === 'unknown' ? 'on' : ''}" data-st="${k}">${P_STYLES[k].em} ${esc(styleLabel(k))}</button>`).join('')}</div>
-    <div class="hint" style="margin-top:14px">Einschätzung, Merkmale und Notizen ergänzt Du
-      gleich danach im Profil.</div>
+    ${newOppFieldsHTML('np', '', [])}
+    <div id="np_nameBox" class="hidden"><div class="r4-lbl">Name</div>
+      <input id="np_name" placeholder="z.B. Andi vom Donnerstag" autocomplete="off"></div>
+    <p class="r4-note" id="np_prev"></p>
   `, () => {
     const name = $('#np_name').value.trim();
-    if (!name) { toast('Name fehlt'); return; }
-    const bekannt = db.players.find((p) => p.name.toLowerCase() === name.toLowerCase());
-    const p = findOrCreatePlayer(name);
-    if (!bekannt) {
-      const st = $('#np_style .tag.on');
-      p.style = st ? st.dataset.st : 'unknown';
-    }
+    const o = readNewOpp('np');
+    if (!name && o.style === 'unknown' && !o.looks.length) { toast('Typ oder Merkmal antippen'); return; }
+    const bekannt = name && db.players.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    const p = bekannt || createAnonPlayer(0, o.style, o.looks, name);
     save(); render();
     toast(bekannt ? `„${p.name}“ gibt es schon` : 'Gegner angelegt');
     openPlayer(p.id);          // direkt ins Profil, Notiz ist meist der nächste Schritt
   }, 'Anlegen');
+  footExtra('<button type="button" class="r4-sub" id="np_type">Namen tippen</button>');
 
-  $('#np_style').onclick = (e) => {
-    const b = e.target.closest('[data-st]'); if (!b) return;
-    $$('#np_style .tag').forEach((x) => x.classList.toggle('on', x === b));
+  // Die Vorschau zeigt, unter welchem Namen er in der Liste steht.
+  const prev = () => {
+    const o = readNewOpp('np'), typed = $('#np_name').value.trim();
+    const n = typed || anonName(0, o.style, o.looks);
+    $('#np_prev').textContent = n ? `Heißt in der Liste „${n}“. Den Namen kannst Du im Profil jederzeit nachtragen.`
+      : 'Typ oder Merkmal antippen. Einschätzung und Notizen ergänzt Du danach im Profil.';
   };
-  const inp = $('#np_name');
-  inp.focus();
-  inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); sheetSaveFn && sheetSaveFn(); } };
+  wireNewOppFields('np', prev);
+  $('#np_name').oninput = prev;
+  $('#np_name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); sheetSaveFn && sheetSaveFn(); } };
+  $('#np_type').onclick = () => {
+    $('#np_nameBox').classList.remove('hidden');
+    $('#np_type').classList.add('hidden');
+    $('#np_name').focus();
+  };
+  prev();
 }
 
 /* ── Statistik ──────────────────────────────────────────────── */
@@ -1287,13 +1422,29 @@ let statKey = 'all';
    vergessene Einstellung, die nach Tagen noch die Zahlen beschneidet, wäre
    irreführender als der kleine Aufwand, sie neu zu setzen. Ein Neuladen
    übersteht sie trotzdem (siehe saveResume) — nur ein frischer Start nicht. */
+/* Zeiträume als Chips. Die alten Schlüssel (d30, d90, d365, ytd, free mit
+   Datumsfeldern) rechnet rangeStart weiter, falls ein gespeicherter
+   Zustand sie noch enthält; im Filter stehen nur noch die vier neuen. */
 const RANGES = {
-  all:  { label: 'Alles',      days: 0 },
-  d30:  { label: '30 Tage',    days: 30 },
-  d90:  { label: '90 Tage',    days: 90 },
-  d365: { label: '12 Monate',  days: 365 },
-  ytd:  { label: 'Dieses Jahr', days: -1 },
-  free: { label: 'Zeitraum',   days: -2 },
+  month: { label: 'Dieser Monat' },
+  m3:    { label: 'Letzte 3 Monate' },
+  year:  { label: String(new Date().getFullYear()) },
+  all:   { label: 'Alles' },
+  d30:   { label: '30 Tage',     days: 30 },
+  d90:   { label: '90 Tage',     days: 90 },
+  d365:  { label: '12 Monate',   days: 365 },
+  ytd:   { label: 'Dieses Jahr' },
+  free:  { label: 'Zeitraum' },
+};
+const RANGE_CHIPS = ['month', 'm3', 'year', 'all'];
+/* Buy-in in Stufen statt Von/Bis-Feldern. Obergrenze zählt mit („bis 20 €“
+   schließt 20 € ein), Casino hat keinen Buy-in und fällt bei aktiver
+   Stufe heraus. */
+const BUYIN_TIERS = {
+  b20:  { label: 'bis 20 €',      lo: -Infinity, hi: 20 },
+  b50:  { label: '20 bis 50 €',   lo: 20, hi: 50 },
+  b100: { label: '50 bis 100 €',  lo: 50, hi: 100 },
+  bmax: { label: 'über 100 €',    lo: 100, hi: Infinity },
 };
 const MINDUR = { 0: 'egal', 60: 'ab 1 h', 120: 'ab 2 h', 180: 'ab 3 h', 300: 'ab 5 h' };
 const RESULTS = { all: 'Alle', win: 'Nur Gewinn', loss: 'Nur Verlust' };
@@ -1308,46 +1459,59 @@ const statFilterBlank = () => ({
   range: 'all', from: '', to: '',
   loc: [], stakes: [], tags: [], player: '', minMin: 0,
   result: 'all', weekdays: [], buyinMin: 0, buyinMax: 0,
+  buyin: [],      // Stufen aus BUYIN_TIERS; buyinMin/-Max bleiben nur für alte Zustände
 });
 let statF = statFilterBlank();
 
 /** Untere Grenze des gewählten Zeitraums als Zeitstempel — oder null. */
-function rangeStart() {
-  const r = RANGES[statF.range] || RANGES.all;
+function rangeStart(f) {
+  f = f || statF;
+  const r = RANGES[f.range] || RANGES.all, now = new Date();
+  if (f.range === 'month') return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  // Drei Kalendermonate rückwärts, nicht 90 Tage: „seit dem 2. September“.
+  if (f.range === 'm3') return new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()).getTime();
+  if (f.range === 'year' || f.range === 'ytd') return new Date(now.getFullYear(), 0, 1).getTime();
   if (r.days > 0) return Date.now() - r.days * 864e5;
-  if (statF.range === 'ytd') return new Date(new Date().getFullYear(), 0, 1).getTime();
-  if (statF.range === 'free' && statF.from) return new Date(statF.from + 'T00:00').getTime();
+  if (f.range === 'free' && f.from) return new Date(f.from + 'T00:00').getTime();
   return null;
 }
-function rangeEnd() {
+function rangeEnd(f) {
+  f = f || statF;
   // Der Endtag zählt voll mit, deshalb bis 23:59:59.
-  if (statF.range === 'free' && statF.to) return new Date(statF.to + 'T23:59:59').getTime();
+  if (f.range === 'free' && f.to) return new Date(f.to + 'T23:59:59').getTime();
   return null;
 }
 
-/** Bereichsauswahl plus alle gesetzten Filter. */
-function statSessions() {
-  const von = rangeStart(), bis = rangeEnd();
+/** Bereichsauswahl plus alle gesetzten Filter. `f` ist der Entwurf im
+    offenen Filter, damit der Knopf die Trefferzahl vorher nennen kann. */
+function statSessions(f) {
+  f = f || statF;
+  const von = rangeStart(f), bis = rangeEnd(f);
+  const tiers = (f.buyin || []).map((k) => BUYIN_TIERS[k]).filter(Boolean);
   return sessionsOf(statKey).filter((s) => {
     const t = new Date(s.date).getTime();
     if (von != null && t < von) return false;
     if (bis != null && t > bis) return false;
     // Ort/Stakes/Tags sind je ein Oder: „Wien oder Graz" statt „Wien und Graz".
-    if (statF.loc.length && !statF.loc.includes(s.location || '')) return false;
-    if (statF.stakes.length && !statF.stakes.includes(s.stakes || '')) return false;
-    if (statF.player && !(s.playerIds || []).includes(statF.player)) return false;
-    if (statF.minMin && num(s.durationMin) < statF.minMin) return false;
-    if (statF.tags.length && !statF.tags.some((x) => (s.tags || []).includes(x))) return false;
-    if (statF.result === 'win' && !(profit(s) > 0)) return false;
-    if (statF.result === 'loss' && !(profit(s) < 0)) return false;
-    if (statF.weekdays.length && !statF.weekdays.includes(new Date(s.date).getDay())) return false;
-    if (statF.buyinMin && invested(s) < statF.buyinMin) return false;
-    if (statF.buyinMax && invested(s) > statF.buyinMax) return false;
+    if (f.loc.length && !f.loc.includes(s.location || '')) return false;
+    if (f.stakes.length && !f.stakes.includes(s.stakes || '')) return false;
+    if (f.player && !(s.playerIds || []).includes(f.player)) return false;
+    if (f.minMin && num(s.durationMin) < f.minMin) return false;
+    if (f.tags.length && !f.tags.some((x) => (s.tags || []).includes(x))) return false;
+    if (f.result === 'win' && !(profit(s) > 0)) return false;
+    if (f.result === 'loss' && !(profit(s) < 0)) return false;
+    if (f.weekdays.length && !f.weekdays.includes(new Date(s.date).getDay())) return false;
+    if (tiers.length) {
+      const b = invested(s);
+      if (s.type === 'casino' || !tiers.some((x) => b > x.lo && b <= x.hi)) return false;
+    }
+    if (f.buyinMin && invested(s) < f.buyinMin) return false;
+    if (f.buyinMax && invested(s) > f.buyinMax) return false;
     return true;
   });
 }
 
-const statFilterOn = () => JSON.stringify(statF) !== JSON.stringify(statFilterBlank());
+const statFilterOn = () => JSON.stringify(Object.assign(statFilterBlank(), statF)) !== JSON.stringify(statFilterBlank());
 
 /** Kurzfassung der aktiven Filter für die Leiste über den Zahlen. */
 function statFilterText(n, gesamt) {
@@ -1356,7 +1520,10 @@ function statFilterText(n, gesamt) {
   if (statF.range === 'free') {
     const d = (v) => (v ? dfShort.format(new Date(v + 'T12:00')) : '…');
     if (statF.from || statF.to) bits.push(`${d(statF.from)} – ${d(statF.to)}`);
-  } else if (statF.range !== 'all') bits.push(RANGES[statF.range].label);
+  } else if (statF.range !== 'all' && RANGES[statF.range]) bits.push(RANGES[statF.range].label);
+  if ((statF.buyin || []).length) {
+    bits.push('Buy-in ' + statF.buyin.map((k) => BUYIN_TIERS[k] && BUYIN_TIERS[k].label).filter(Boolean).join(' / '));
+  }
   if (statF.loc.length) bits.push(statF.loc.join(' / '));
   if (statF.stakes.length) bits.push(statF.stakes.join(' / '));
   if (statF.tags.length) bits.push(statF.tags.join(' / '));
@@ -1367,11 +1534,11 @@ function statFilterText(n, gesamt) {
     bits.push(WEEKDAYS.filter((w) => statF.weekdays.includes(w.d)).map((w) => w.label).join('/'));
   }
   if (statF.buyinMin || statF.buyinMax) {
-    bits.push(`Buy-in ${statF.buyinMin || 0}–${statF.buyinMax || '∞'}`);
+    bits.push(`Buy-in ${statF.buyinMin || 0} bis ${statF.buyinMax || '∞'}`);
   }
   // „Zeitraum" ohne Von und Bis schränkt nichts ein — dann bleibt die Liste leer.
   if (!bits.length) return `alle ${plural(gesamt, 'Session', 'Sessions')}`;
-  return `${n} von ${gesamt} Sessions · ${bits.join(' · ')}`;
+  return `${n} von ${gesamt} Sessions: ${bits.join(', ')}`;
 }
 
 function openStatFilter() {
@@ -1381,86 +1548,87 @@ function openStatFilter() {
   const stk = [...new Set(db.sessions.filter((s) => s.type === 'cash').map((s) => s.stakes).filter(Boolean))]
     .sort((a, b) => bbFromStakes(a) - bbFromStakes(b));
   const gegner = [...db.players].sort((a, b) => a.name.localeCompare(b.name, 'de'));
-  const opt = (v, l, sel) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`;
+  // Entwurf: Chips ändern nur ihn, erst der Hauptknopf übernimmt. So kann
+  // der Knopf vorher sagen, wie viele Sessions übrig bleiben.
+  const f = JSON.parse(JSON.stringify(Object.assign(statFilterBlank(), statF)));
+  f.buyinMin = 0; f.buyinMax = 0;        // alte Von/Bis-Felder gibt es im Filter nicht mehr
+  const nLoc = {};
+  sessionsOf(statKey).forEach((s) => { if (s.location) nLoc[s.location] = (nLoc[s.location] || 0) + 1; });
+  // Chip-Gruppen: data-one heißt genau einer an, sonst Mehrfachauswahl.
+  const chip = (attr, v, l, on, small) =>
+    `<button type="button" data-${attr}="${esc(String(v))}"${on ? ' class="on"' : ''}>${esc(l)}${small ? ` <small>${esc(small)}</small>` : ''}</button>`;
+  const ranges = RANGE_CHIPS.includes(f.range) ? RANGE_CHIPS : [f.range, ...RANGE_CHIPS];
+  const more = !!(f.stakes.length || f.result !== 'all' || f.weekdays.length || f.player || f.minMin);
 
   openSheet('Filter', `
-    <div class="sec-title">Zeitraum</div>
-    <div class="tagbox" id="sfRange" style="margin-bottom:12px">${Object.keys(RANGES).map((k) =>
-      `<button type="button" class="tag ${statF.range === k ? 'on' : ''}" data-r="${k}">${esc(RANGES[k].label)}</button>`).join('')}</div>
-    <div class="form-grid two ${statF.range === 'free' ? '' : 'hidden'}" id="sfFree" style="margin-bottom:16px">
-      <label>Von<input type="date" id="sfFrom" value="${esc(statF.from)}"></label>
-      <label>Bis<input type="date" id="sfTo" value="${esc(statF.to)}"></label>
+    <div class="r4-lbl">Zeitraum</div>
+    <div class="chippick flow" id="sfRange" data-one>${ranges.map((k) => chip('r', k, RANGES[k].label, f.range === k)).join('')}</div>
+
+    ${statKey !== 'casino' ? `<div class="r4-lbl">Buy-in</div>
+    <div class="chippick flow" id="sfBuyin">${Object.keys(BUYIN_TIERS).map((k) =>
+      chip('b', k, BUYIN_TIERS[k].label, f.buyin.includes(k))).join('')}</div>` : ''}
+
+    ${orte.length ? `<div class="r4-lbl">Ort</div>
+    <div class="chippick flow" id="sfLoc">${orte.map((o) => chip('v', o, o, f.loc.includes(o), String(nLoc[o] || ''))).join('')}</div>` : ''}
+
+    ${alleTags.length ? `<div class="r4-lbl">Tags</div>
+    <div class="chippick flow" id="sfTags">${alleTags.map((t) => chip('tag', t, t, f.tags.includes(t))).join('')}</div>` : ''}
+
+    <button type="button" class="r4-add${more ? ' hidden' : ''}" id="sfMoreBtn">Weitere Filter</button>
+    <div id="sfMore"${more ? '' : ' class="hidden"'}>
+      ${stk.length ? `<div class="r4-lbl">Stakes</div>
+      <div class="chippick flow" id="sfStakes">${stk.map((o) => chip('v', o, o, f.stakes.includes(o))).join('')}</div>` : ''}
+
+      <div class="r4-lbl">Ergebnis</div>
+      <div class="chippick flow" id="sfResult" data-one>${Object.keys(RESULTS).map((k) => chip('res', k, RESULTS[k], f.result === k)).join('')}</div>
+
+      <div class="r4-lbl">Wochentag</div>
+      <div class="chippick flow r4-grid7" id="sfWeekday">${WEEKDAYS.map((w) => chip('d', w.d, w.label, f.weekdays.includes(w.d))).join('')}</div>
+
+      ${gegner.length ? `<div class="r4-lbl">Gegner am Tisch</div>
+      <div class="chippick flow" id="sfPlayer" data-one>${chip('v', '', 'Egal', !f.player)}${gegner.map((p) =>
+        chip('v', p.id, p.name, f.player === p.id)).join('')}</div>` : ''}
+
+      <div class="r4-lbl">Mindestdauer</div>
+      <div class="chippick flow" id="sfMin" data-one>${Object.keys(MINDUR).map((m) =>
+        chip('v', m, MINDUR[m] === 'egal' ? 'Egal' : MINDUR[m], String(f.minMin) === m)).join('')}</div>
     </div>
-
-    <div class="sec-title">Ergebnis</div>
-    <div class="tagbox" id="sfResult" style="margin-bottom:16px">${Object.keys(RESULTS).map((k) =>
-      `<button type="button" class="tag ${statF.result === k ? 'on' : ''}" data-res="${k}">${esc(RESULTS[k])}</button>`).join('')}</div>
-
-    <div class="sec-title">Wochentag <span class="muted">(einer davon reicht)</span></div>
-    <div class="tagbox" id="sfWeekday" style="margin-bottom:16px">${WEEKDAYS.map((w) =>
-      `<button type="button" class="tag ${statF.weekdays.includes(w.d) ? 'on' : ''}" data-d="${w.d}">${esc(w.label)}</button>`).join('')}</div>
-
-    <div class="sec-title">Buy-in-Bereich</div>
-    <div class="form-grid two" style="margin-bottom:16px">
-      <label>Von<input type="number" inputmode="decimal" id="sfBuyinMin" placeholder="0" value="${statF.buyinMin || ''}"></label>
-      <label>Bis<input type="number" inputmode="decimal" id="sfBuyinMax" placeholder="∞" value="${statF.buyinMax || ''}"></label>
-    </div>
-
-    ${orte.length ? `<div class="sec-title">Ort <span class="muted">(einer davon reicht)</span></div>
-    <div class="tagbox" id="sfLoc" style="margin-bottom:16px">${orte.map((o) =>
-      `<button type="button" class="tag ${statF.loc.includes(o) ? 'on' : ''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>` : ''}
-
-    ${stk.length ? `<div class="sec-title">Stakes <span class="muted">(einer davon reicht)</span></div>
-    <div class="tagbox" id="sfStakes" style="margin-bottom:16px">${stk.map((o) =>
-      `<button type="button" class="tag ${statF.stakes.includes(o) ? 'on' : ''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>` : ''}
-
-    <div class="form-grid" style="margin-bottom:16px">
-      ${gegner.length ? `<label>Gegner am Tisch<select id="sfPlayer">${opt('', '— egal —', statF.player)}${gegner.map((p) => opt(p.id, p.name, statF.player)).join('')}</select></label>` : ''}
-      <label>Mindestdauer<select id="sfMin">${Object.keys(MINDUR).map((m) =>
-        `<option value="${m}"${+m === statF.minMin ? ' selected' : ''}>${esc(MINDUR[m])}</option>`).join('')}</select></label>
-    </div>
-
-    ${alleTags.length ? `<div class="sec-title">Tags <span class="muted">(eines davon reicht)</span></div>
-    <div class="tagbox" id="sfTags" style="margin-bottom:16px">${alleTags.map((t) =>
-      `<button type="button" class="tag ${statF.tags.includes(t) ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
-
-    <button class="btn btn-block" id="sfReset">Alle Filter zurücksetzen</button>
   `, () => {
-    const g = (id) => { const el = $(id); return el ? el.value : ''; };
-    statF.from = g('#sfFrom'); statF.to = g('#sfTo');
-    statF.player = g('#sfPlayer'); statF.minMin = num(g('#sfMin'));
-    statF.buyinMin = num(g('#sfBuyinMin')); statF.buyinMax = num(g('#sfBuyinMax'));
-    statF.tags = $$('#sfTags .tag.on').map((b) => b.dataset.tag);
-    statF.loc = $$('#sfLoc .tag.on').map((b) => b.dataset.v);
-    statF.stakes = $$('#sfStakes .tag.on').map((b) => b.dataset.v);
-    statF.weekdays = $$('#sfWeekday .tag.on').map((b) => num(b.dataset.d));
+    statF = f;
     closeSheet(); renderStats();
-  }, 'Anwenden');
+  }, 'Sessions zeigen');
+  footExtra('<button type="button" class="r4-sub" id="sfReset">Zurücksetzen</button>');
 
-  $('#sfRange').onclick = (e) => {
-    const b = e.target.closest('[data-r]'); if (!b) return;
-    statF.range = b.dataset.r;
-    $$('#sfRange .tag').forEach((x) => x.classList.toggle('on', x === b));
-    $('#sfFree').classList.toggle('hidden', statF.range !== 'free');
+  // Entwurf aus den Chips lesen; fehlt eine Gruppe (kein Ort bekannt),
+  // bleibt ihr Wert leer.
+  const on = (sel, key) => $$(sel + ' button.on').map((b) => b.dataset[key]);
+  const read = () => {
+    f.range = on('#sfRange', 'r')[0] || 'all';
+    f.buyin = on('#sfBuyin', 'b');
+    f.loc = on('#sfLoc', 'v');
+    f.tags = on('#sfTags', 'tag');
+    f.stakes = on('#sfStakes', 'v');
+    f.result = on('#sfResult', 'res')[0] || 'all';
+    f.weekdays = on('#sfWeekday', 'd').map(num);
+    f.player = on('#sfPlayer', 'v')[0] || '';
+    f.minMin = num(on('#sfMin', 'v')[0] || 0);
   };
-  $('#sfResult').onclick = (e) => {
-    const b = e.target.closest('[data-res]'); if (!b) return;
-    statF.result = b.dataset.res;
-    $$('#sfResult .tag').forEach((x) => x.classList.toggle('on', x === b));
+  const count = () => {
+    const n = statSessions(f).length;
+    $('#sheetSave').textContent = n ? `${plural(n, 'Session', 'Sessions')} zeigen` : 'Keine Session passt';
   };
-  $('#sfWeekday').onclick = (e) => {
-    const b = e.target.closest('[data-d]'); if (!b) return;
-    b.classList.toggle('on');
+  $('#sheetBody').onclick = (e) => {
+    if (e.target.closest('#sfMoreBtn')) {
+      $('#sfMore').classList.remove('hidden'); $('#sfMoreBtn').classList.add('hidden'); return;
+    }
+    const b = e.target.closest('.chippick button'); if (!b) return;
+    const box = b.parentElement;
+    if (box.hasAttribute('data-one')) $$('button', box).forEach((x) => x.classList.toggle('on', x === b));
+    else b.classList.toggle('on');
+    read(); count();
   };
-  // Toggle-Tagboxen: mehrere gleichzeitig an, genau wie bei Tags.
-  ['#sfLoc', '#sfStakes', '#sfTags'].forEach((sel) => {
-    const box = $(sel);
-    if (box) box.onclick = (e) => {
-      const b = e.target.closest('.tag'); if (!b) return;
-      b.classList.toggle('on');
-    };
-  });
   $('#sfReset').onclick = () => { statF = statFilterBlank(); closeSheet(); renderStats(); toast('Filter zurückgesetzt'); };
+  count();
 }
 
 function statCard(k, v, n, klass) {
@@ -1567,14 +1735,14 @@ function breakdownPlayers(list) {
   for (const s of list) {
     for (const pid of s.playerIds || []) {
       const p = playerById(pid); if (!p) continue;
-      if (!map.has(pid)) map.set(pid, { name: p.name, em: styleOf(p).em, n: 0, p: 0, h: 0 });
+      if (!map.has(pid)) map.set(pid, { name: p.name, n: 0, p: 0, h: 0 });
       const e = map.get(pid); e.n++; e.p += profit(s); e.h += hours(s);
     }
   }
   if (!map.size) return '';
   const rows = [...map.values()].sort((a, b) => b.p - a.p).map((e) =>
-    `<div class="bd-row"><span>${e.em} ${esc(e.name)}</span>
-      <span class="c">${e.n}× · ${nfa.format(e.h)} h</span>
+    `<div class="bd-row"><span>${esc(e.name)}</span>
+      <span class="c">${e.n}×, ${nfa.format(e.h)} h</span>
       <span class="v ${cls(e.p)}">${signed(e.p)}</span></div>`).join('');
   return `<div class="card" style="margin-top:14px">
     <div class="card-head"><h2>Mit welchem Gegner</h2></div><div class="bd">${rows}</div>
@@ -1589,32 +1757,75 @@ let sheetSaveFn = null;
    (siehe restoreSheet). Die Öffner setzen es direkt nach openSheet. */
 let sheetKind = null;
 
-/** Formulare füllen den ganzen Bildschirm — ein Tipp daneben oder ein
-    verrutschter Wisch soll nicht die halbe Eingabe wegwerfen. Nur kurze
-    Rückfragen (`compact`) bleiben ein Sheet von unten; sie lassen außerdem
-    `sheetKind` stehen, weil sie über dem eigentlichen Formular liegen. */
-function openSheet(title, html, saveFn, saveLabel, compact) {
+/** Jeder Dialog füllt den ganzen Bildschirm: ein Tipp daneben oder ein
+    verrutschter Wisch soll nichts schließen. Oben links steht ein
+    Zurück-Pfeil, wenn es einen vorigen Schritt gibt (setSheetBack), oben
+    rechts das rote X; es schließt oder führt bei Rückfragen zum Formular
+    zurück. Die Hauptaktion sitzt als großer Knopf unten.
+    `compact` heißt nur noch: Rückfrage über einem Formular, `sheetKind`
+    bleibt dann stehen. `opts.danger` färbt den Hauptknopf rot. */
+function openSheet(title, html, saveFn, saveLabel, compact, opts) {
   armBack();                              // Zurück soll das Sheet schließen, nicht die App
   if (!compact) sheetKind = null;
-  $('#sheet').classList.toggle('full', !compact);
+  $('#sheet').classList.add('full');
+  $('#sheet').dataset.look = '';           // Assistent und Tisch setzen ihr Aussehen danach selbst
+  footExtra('');
   $('#sheetTitle').textContent = title;
   $('#sheetBody').innerHTML = html;
   $('#sheetBody').onclick = null;         // Handler des vorherigen Sheets verwerfen
-  $('#sheetCancel').onclick = closeSheet; // ggf. überschriebenes Abbrechen zurücksetzen
+  $('#sheetCancel').onclick = closeSheet; // ggf. überschriebenes X zurücksetzen
+  setSheetBack(null);
   sheetSaveFn = saveFn || null;
+  $('#sheetFoot').classList.toggle('hidden', !saveFn);
   const btn = $('#sheetSave');
-  btn.classList.toggle('hidden', !saveFn);
   btn.textContent = saveLabel || 'Sichern';
+  btn.className = 'cta' + (opts && opts.danger ? ' danger' : '');
   $('#sheet').classList.remove('hidden');
   $('#scrim').classList.remove('hidden');
   $('#sheetBody').scrollTop = 0;
 }
+
+/** Aussehen des Sheets: 'wz' Kopf ohne Linie (Assistent), 'start' Titel
+    links, 'bare' ganz ohne Kopf (Viel Glück, Tisch). */
+function sheetLook(look) { $('#sheet').dataset.look = look || ''; }
+
+/** Zeile unter dem Hauptknopf, z.B. „Unverändert" oder der Tastatur-Notausgang. */
+function footExtra(html) {
+  const f = $('#sheetFootX'); if (!f) return;
+  f.innerHTML = html || '';
+  f.classList.toggle('hidden', !html);
+}
+
+/** Titel mit Farbzeichen davor (♠ Cash Game), Text sicher maskiert. */
+function sheetTitleHTML(mark, text) {
+  $('#sheetTitle').innerHTML = (mark ? `<span class="sh-mark" aria-hidden="true">${esc(mark)}</span> ` : '') + esc(text);
+}
+
+/** Der Tastatur-Notausgang eines Betragswählers wandert unter den
+    Hauptknopf, wie im Entwurf. Das Feld selbst bleibt im Inhalt. */
+function kbdToFoot(pre) {
+  const kb = $$('#sheetBody .amt-kbd');
+  if (kb.length !== 1) { if (pre) footExtra(pre); return; }
+  const box = kb[0].closest('.amt'), id = box.id.replace(/_amt$/, '');
+  kb[0].remove();
+  footExtra((pre || '') + `<button type="button" class="amt-kbd" id="footKbd" data-kbd>${PAD_ICON}Krummer Betrag? Ziffernblock</button>`);
+  $('#footKbd').onclick = () => amtShowPad(id);
+}
+
+/** Zurück-Pfeil oben links: mit Funktion sichtbar, mit null weg. */
+function setSheetBack(fn) {
+  const b = $('#sheetBack');
+  b.classList.toggle('hidden', !fn);
+  b.onclick = fn || null;
+}
+
 function closeSheet() {
   sheetKind = null;
   $('#sheet').classList.add('hidden');
   $('#scrim').classList.add('hidden');
   resetSheetDrag();                       // Reste einer Wischgeste abräumen
   sheetSaveFn = null;
+  clearTimeout(vgTimer);                  // „Viel Glück" wartet nicht mehr
 }
 
 /* ── Runterwischen schließt das Sheet ───────────────────────────
@@ -1709,24 +1920,15 @@ function wireSheetSwipe() {
    `back` führt zurück zum vorherigen Sheet statt alles zuzuklappen. */
 
 function askSheet(title, text, okLabel, onOk, back, danger) {
-  openSheet(title, `
-    <p class="dlg-t">${esc(text)}</p>
-    <button class="btn ${danger ? 'btn-danger' : 'btn-primary'} btn-block" id="dlgOk">${esc(okLabel)}</button>
-    <button class="btn btn-block" id="dlgNo" style="margin-top:8px">Abbrechen</button>
-  `, null, null, true);
-  const zurueck = () => (back ? back() : closeSheet());
-  $('#dlgOk').onclick = onOk;
-  $('#dlgNo').onclick = zurueck;
-  $('#sheetCancel').onclick = zurueck;
+  openSheet(title, `<div class="ask"><p class="ask-t">${esc(text)}</p></div>`,
+    onOk, okLabel, true, { danger });
+  if (back) $('#sheetCancel').onclick = back;
 }
 
 function infoSheet(title, text, back) {
-  openSheet(title, `
-    <p class="dlg-t">${esc(text)}</p>
-    <button class="btn btn-primary btn-block" id="dlgOk">Verstanden</button>
-  `, null, null, true);
   const zurueck = () => (back ? back() : closeSheet());
-  $('#dlgOk').onclick = zurueck;
+  openSheet(title, `<div class="ask"><p class="ask-t">${esc(text)}</p></div>`,
+    zurueck, 'Verstanden', true);
   $('#sheetCancel').onclick = zurueck;
 }
 
@@ -1734,7 +1936,7 @@ function infoSheet(title, text, back) {
 function askText(title, label, opts, onOk, back) {
   opts = opts || {};
   openSheet(title, `
-    <label>${esc(label)}<input id="dlg_in" ${opts.numeric ? 'type="number" inputmode="decimal" step="any"' : 'autocomplete="off"'}
+    <label>${esc(label)}<input id="dlg_in" ${opts.numeric ? 'type="text" inputmode="decimal"' : ''} autocomplete="off"
       placeholder="${esc(opts.placeholder || '')}" value="${esc(opts.value == null ? '' : opts.value)}"></label>
   `, () => onOk($('#dlg_in').value), opts.okLabel || 'Übernehmen', true);
   if (back) $('#sheetCancel').onclick = back;
@@ -1744,27 +1946,64 @@ function askText(title, label, opts, onOk, back) {
 }
 
 /** Mehrzeiliger Notiz-Dialog für einen Gegner. */
+/** Gegner beobachten, meist mitten in der Hand: Bausteine antippen statt
+    tippen. Jede Beobachtung wird eine eigene Notiz mit Uhrzeit, der Typ
+    lässt sich gleich mit korrigieren. Freitext nur als Notausgang. */
 function askPlayerNote(pid, back) {
   const p = playerById(pid); if (!p) return;
-  openSheet('Notiz zu ' + p.name, `
-    <label>Beobachtung<textarea id="dlg_note" placeholder="Was ist Dir aufgefallen?"></textarea></label>
-    <div class="hint" style="margin-top:8px">Wird mit Datum an das Profil angehängt — vorhandene Notizen bleiben stehen.</div>
+  const startStyle = P_STYLES[p.style] ? p.style : 'unknown';
+  const today = new Date().toDateString();
+  const heute = p.notes.filter((n) => new Date(n.date).toDateString() === today)
+    .sort((a, b) => new Date(a.date) - new Date(b.date));
+  const leave = () => (back ? back() : closeSheet());
+  openSheet(p.name, `
+    ${segPick('ob_style', P_STYLE_KEYS.map((k) => [k, styleLabel(k)]), startStyle, 'r4-seg3')}
+    ${obsChipsHTML('ob_tags')}
+    <div id="ob_freeBox" class="hidden"><div class="r4-lbl">Freitext</div>
+      <textarea id="ob_free" placeholder="Was ist Dir aufgefallen?"></textarea></div>
+    ${heute.length ? `<div class="r4-lbl">Bisher heute</div>
+      <div class="r4-rows">${heute.map((n) => `<div class="r4-row">
+        <span class="k num">${dfHM.format(new Date(n.date))}</span><span class="v">${esc(n.text)}</span></div>`).join('')}</div>` : ''}
   `, () => {
-    const t = $('#dlg_note').value.trim();
-    if (!t) { toast('Notiz ist leer'); return; }
-    addPlayerNote(p.id, t);
-    back ? back() : closeSheet();
-    toast('Notiz zu ' + p.name + ' gespeichert');
-  }, 'Anhängen');
-  if (back) $('#sheetCancel').onclick = back;
-  $('#dlg_note').focus();
+    const picked = obsPicked('ob_tags'), t = $('#ob_free').value.trim();
+    const style = segVal('ob_style') || startStyle;
+    if (style !== startStyle) { p.style = style; save(); }
+    // Notizen an die laufende Session hängen, damit das Profil später
+    // zeigt, an welchem Abend das war.
+    const sid = (db.live && db.live.data && db.live.data.id) || null;
+    picked.forEach((x) => addPlayerNote(p.id, x, sid));
+    if (t) addPlayerNote(p.id, t, sid);
+    const n = picked.length + (t ? 1 : 0);
+    if (!back) render();
+    leave();
+    toast(n ? `${plural(n, 'Beobachtung', 'Beobachtungen')} zu ${p.name} gespeichert`
+      : style !== startStyle ? 'Typ geändert' : 'Nichts gewählt');
+  }, 'Speichern');
+  footExtra('<button type="button" class="r4-sub" id="ob_freeBtn">Freitext tippen</button>');
+  if (back) { $('#sheetCancel').onclick = back; setSheetBack(back); }
+
+  // Der Hauptknopf sagt vorher, wie viele Notizen entstehen.
+  const label = () => {
+    const n = obsPicked('ob_tags').length + ($('#ob_free').value.trim() ? 1 : 0);
+    $('#sheetSave').textContent = n ? `${plural(n, 'Beobachtung', 'Beobachtungen')} speichern` : 'Speichern';
+  };
+  wireSeg('ob_style');
+  $('#ob_tags').onclick = (e) => {
+    const b = e.target.closest('[data-obs]'); if (!b) return;
+    b.classList.toggle('on'); label();
+  };
+  $('#ob_free').oninput = label;
+  $('#ob_freeBtn').onclick = () => {
+    $('#ob_freeBox').classList.remove('hidden');
+    $('#ob_freeBtn').classList.add('hidden');
+    $('#ob_free').focus();
+  };
 }
 
 /* ── Auswahlfelder mit freier Eingabe ───────────────────────────
-   Ein <select> mit den bekannten Werten plus dem Eintrag „＋ …", der ein
-   Textfeld darunter aufklappt. So ist die Auswahl auf dem Handy zwei Tipper
-   weit weg, ohne dass etwas Neues unmöglich wird.
-   Gelesen wird beides zusammen über readPick(id). */
+   Keine Klapplisten: alle bekannten Werte stehen als Chips da, ein Tipp
+   wählt. Der Chip „+ …" klappt ein Textfeld darunter auf, damit etwas
+   Neues trotzdem möglich bleibt. Gelesen wird beides über readPick(id). */
 
 /** Bisher benutzte Orte eines Bereichs: aus den Sessions und aus der von Hand
     gepflegten Liste. Getrennt je Bereich — siehe db.locations. */
@@ -1782,37 +2021,61 @@ function knownStakes() {
     .sort((a, b) => bbFromStakes(a) - bbFromStakes(b));
 }
 
-/** `id` ist die Basis: das <select> heißt `<id>_sel`, das Textfeld `<id>`.
+/** `id` ist die Basis: die Chip-Leiste heißt `<id>_box`, das Textfeld `<id>`.
     Ein Wert, der nicht in der Liste steht (alter Freitext), wird vorne
-    ergänzt, damit er beim Bearbeiten nicht stillschweigend verschwindet. */
+    ergänzt, damit er beim Bearbeiten nicht stillschweigend verschwindet.
+    Der erste Chip steht für „keine Angabe" (leerer Wert). */
 function pickField(id, label, options, value, newLabel, emptyLabel) {
   const known = [...options];
   if (value && !known.includes(value)) known.unshift(value);
-  return `<label>${label}
-      <select id="${id}_sel">
-        <option value="">${esc(emptyLabel || '— keine Angabe —')}</option>
-        ${known.map((o) => `<option value="${esc(o)}"${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}
-        <option value="__new">＋ ${esc(newLabel)}</option>
-      </select>
-    </label>
-    <input id="${id}" class="pick-new hidden" placeholder="${esc(newLabel)}" autocomplete="off" value="">`;
+  const chip = (v, l, extra) =>
+    `<button type="button" data-val="${esc(v)}" class="${extra || ''}${v === (value || '') ? ' on' : ''}">${esc(l)}</button>`;
+  return `<div class="pickfield">
+      <div class="lbl">${label}</div>
+      <div class="chippick" id="${id}_box">
+        ${chip('', emptyLabel || 'Keine Angabe', 'chip-none')}
+        ${known.map((o) => chip(o, o)).join('')}
+        ${chip('__new', '+ ' + newLabel, 'chip-add')}
+      </div>
+      <input id="${id}" class="pick-new hidden" placeholder="${esc(newLabel)}" autocomplete="off" value="">
+    </div>`;
 }
 
-/** Klappt das Textfeld auf, sobald „＋ …" gewählt ist. */
+/** Genau ein Chip ist an; „+ …" klappt das Textfeld auf. */
 function wirePick(id) {
-  const sel = $('#' + id + '_sel'), inp = $('#' + id);
-  if (!sel || !inp) return;
-  sel.onchange = () => {
-    const neu = sel.value === '__new';
+  const box = $('#' + id + '_box'), inp = $('#' + id);
+  if (!box || !inp) return;
+  box.onclick = (e) => {
+    const b = e.target.closest('[data-val]'); if (!b) return;
+    const neu = b.dataset.val === '__new';
+    $$('button', box).forEach((x) => x.classList.toggle('on', x === b));
     inp.classList.toggle('hidden', !neu);
     if (neu) inp.focus();
   };
 }
 
 function readPick(id) {
-  const sel = $('#' + id + '_sel'), inp = $('#' + id);
-  if (!sel) return inp ? inp.value.trim() : '';
-  return sel.value === '__new' ? (inp ? inp.value.trim() : '') : sel.value;
+  const box = $('#' + id + '_box'), inp = $('#' + id);
+  const on = box && $('button.on', box);
+  if (!on) return '';
+  return on.dataset.val === '__new' ? (inp ? inp.value.trim() : '') : on.dataset.val;
+}
+
+/** Feste Auswahl ohne freie Eingabe (z. B. Bereich, Erinnerung) als
+    Segment-Leiste. `items` = [[wert, text], …]; gelesen über readPick(id). */
+function segField(id, label, items, value) {
+  return `<div class="pickfield">
+      <div class="lbl">${label}</div>
+      <div class="seg wide" id="${id}_box">${items.map(([v, l]) =>
+        `<button type="button" data-val="${esc(String(v))}"${String(v) === String(value) ? ' class="on"' : ''}>${esc(l)}</button>`).join('')}</div>
+    </div>`;
+}
+function wireSegField(id) {
+  const box = $('#' + id + '_box'); if (!box) return;
+  box.onclick = (e) => {
+    const b = e.target.closest('[data-val]'); if (!b) return;
+    $$('button', box).forEach((x) => x.classList.toggle('on', x === b));
+  };
 }
 
 /* ── Chip-Auswahl ───────────────────────────────────────────────
@@ -1822,12 +2085,15 @@ function readPick(id) {
    dafür zwei Tipps plus einen dritten auf „Weiter". Gelesen wird über
    readChip(id); der letzte Chip klappt ein Textfeld für einen eigenen
    Wert auf. */
-function chipPick(id, options, value, newLabel) {
+function chipPick(id, options, value, newLabel, counts) {
   const known = [...options];
   if (value && !known.includes(value)) known.unshift(value);
-  return `<div class="chippick" id="${id}_box">
-      ${known.map((o) => `<button type="button" data-val="${esc(o)}"${o === value ? ' class="on"' : ''}>${esc(o)}</button>`).join('')}
-      <button type="button" class="chip-add" data-val="__new">＋ ${esc(newLabel)}</button>
+  // Chips im Fluss, wie im Entwurf: Namen bleiben ganz lesbar, die
+  // Häufigkeit („12×") steht klein dahinter.
+  const n = (o) => (counts && counts[o] > 1 ? ` <small>${counts[o]}×</small>` : '');
+  return `<div class="chippick flow" id="${id}_box">
+      ${known.map((o) => `<button type="button" data-val="${esc(o)}"${o === value ? ' class="on"' : ''}>${esc(o)}${n(o)}</button>`).join('')}
+      <button type="button" class="chip-add" data-val="__new">+ ${esc(newLabel)}</button>
     </div>
     <input id="${id}" class="pick-new hidden" placeholder="${esc(newLabel)}" autocomplete="off" value="">`;
 }
@@ -1870,34 +2136,6 @@ function rememberStakes(st) {
   if (!STAKES_PRESETS.includes(st) && !db.stakesList.includes(st)) db.stakesList.push(st);
 }
 
-/* ── Neue / bestehende Session ──────────────────────────────── */
-function fieldsFor(type, s) {
-  s = s || {};
-  const v = (k, d) => (s[k] != null && s[k] !== '' ? esc(s[k]) : (d == null ? '' : d));
-  if (type === 'cash') return `
-    ${pickField('f_stakes', 'Stakes', knownStakes(),
-      s.stakes != null ? s.stakes : db.defaults.stakes, 'Andere Stakes')}
-    <div class="form-grid two" style="margin-top:12px">
-      <label>Spieler am Tisch<input id="f_players" type="number" inputmode="numeric" placeholder="9" value="${v('players')}"></label>
-      <label>Buy-in gesamt (€)<input id="f_buyin" type="number" inputmode="decimal" step="any" placeholder="200" value="${v('buyin')}"></label>
-      <label>Cash-out (€)<input id="f_cashout" type="number" inputmode="decimal" step="any" placeholder="340" value="${v('cashout')}"></label>
-    </div>
-    <div class="hint">Buy-in = alles, was Du inkl. Nachkäufe auf den Tisch gelegt hast.</div>`;
-  if (type === 'mtt') return `
-    <div class="form-grid two">
-      <label>Buy-in (€)<input id="f_buyin" type="number" inputmode="decimal" step="any" placeholder="100" value="${v('buyin')}"></label>
-      <label>Gebühr (€)<input id="f_fee" type="number" inputmode="decimal" step="any" placeholder="10" value="${v('fee')}"></label>
-      <label>Entries<input id="f_entries" type="number" inputmode="numeric" placeholder="1" value="${v('entries', 1)}"></label>
-      <label>Feldgröße<input id="f_fieldSize" type="number" inputmode="numeric" placeholder="120" value="${v('fieldSize')}"></label>
-      <label>Platzierung<input id="f_place" type="number" inputmode="numeric" placeholder="7" value="${v('place')}"></label>
-      <label>Preisgeld (€)<input id="f_prize" type="number" inputmode="decimal" step="any" placeholder="0" value="${v('prize')}"></label>
-    </div>
-    <div class="hint">Entries = 1 + Re-entries. Buy-in und Gebühr werden mit den Entries multipliziert.</div>`;
-  return `
-    <label>Ergebnis (€)<input id="f_result" type="number" inputmode="decimal" step="any" placeholder="−20" value="${v('result')}"></label>
-    <div class="hint">Gewinn positiv, Verlust negativ eintragen — z.B. <b>−20</b> für 20 € Verlust.</div>
-    <label style="margin-top:12px">Spiel <span class="muted">(optional)</span><input id="f_game" placeholder="Roulette" value="${v('game')}"></label>`;
-}
 
 function tagsHTML(sel) {
   sel = sel || [];
@@ -1912,26 +2150,28 @@ function playerChips(sel) {
   if (!db.players.length) return '<span class="hint">Noch keine Gegner angelegt.</span>';
   return [...db.players]
     .sort((a, b) => a.name.localeCompare(b.name, 'de'))
-    .map((p) => `<button type="button" class="tag ${sel.includes(p.id) ? 'on' : ''}" data-pid="${p.id}">${styleOf(p).em} ${esc(p.name)}</button>`)
+    .map((p) => `<button type="button" class="tag ${sel.includes(p.id) ? 'on' : ''}" data-pid="${p.id}">${esc(p.name)}${
+      p.style && p.style !== 'unknown' && !p.name.includes(styleLabel(p.style)) ? ` <small>${esc(styleLabel(p.style))}</small>` : ''}</button>`)
     .join('');
 }
 
+/* Die Chips behalten die Klasse „tag“: die Assistenten-Seiten lesen die
+   Auswahl über #f_opp .tag.on. Neuer Gegner ohne Tastatur über Typ und
+   Aussehen; das Namensfeld f_newOpp klappt nur über „Namen tippen“ auf. */
 function playersHTML(sel) {
-  return `<div class="sec-title">Gegner am Tisch</div>
-    <div class="tagbox" id="f_opp">${playerChips(sel)}</div>
-    <div class="addrow">
-      <input id="f_newOpp" placeholder="Gegner hinzufügen" autocomplete="off">
-      <button type="button" class="btn btn-sm" id="btnAddOpp">＋</button>
+  const none = !db.players.length;
+  return `<div class="r4-lbl">Gegner am Tisch</div>
+    <div class="chippick flow" id="f_opp">${playerChips(sel)}</div>
+    <button type="button" class="r4-add${none ? ' hidden' : ''}" id="f_oppOpen">+ Neuer Gegner</button>
+    <div class="r4-newopp${none ? '' : ' hidden'}" id="f_oppNew">
+      <div class="r4-h">Neuer Gegner</div>
+      ${newOppFieldsHTML('f_no', '', [])}
+      <input id="f_newOpp" class="hidden" placeholder="Name" autocomplete="off" style="margin-top:12px">
+      <button type="button" class="btn btn-block" id="btnAddOpp" style="margin-top:14px">Gegner hinzufügen</button>
+      <button type="button" class="r4-sub" id="f_oppType">Namen tippen</button>
     </div>`;
 }
 
-/** Das Ort-Feld hängt am Bereich — wird beim Umschalten der Spielart neu
-    gezeichnet, damit im Turnier nicht die Cash-Orte stehen. */
-function locationField(type, s) {
-  s = s || {};
-  const val = s.location != null ? s.location : (db.defaults.location[type] || '');
-  return pickField('f_location', 'Ort', knownLocations(type), val, 'Neuer Ort');
-}
 
 /* ── Foto-Anhang ────────────────────────────────────────────────
    Data-URL direkt am Session-Objekt, deshalb vor dem Speichern zwingend
@@ -2009,40 +2249,6 @@ function wirePhotoField(existingUrl) {
   if (rm) rm.onclick = clearPhoto;
 }
 
-/** Liest Datum, Ort, Dauer und die typspezifischen Kernfelder (Buy-in,
-    Cash-out, Platzierung, …) — der Teil, der im Wizard auf dem
-    Eckdaten-Schritt steht. */
-function readCoreFields(type, base) {
-  const g = (id) => { const el = $('#' + id); return el ? el.value : ''; };
-  const s = Object.assign({}, base || {});
-  s.type = type;
-  s.date = new Date(g('f_date') || Date.now()).toISOString();
-  s.location = readPick('f_location');
-  rememberLocation(type, s.location);
-  // Bei der laufenden Session gibt es keine Dauer-Felder — dann bleibt der
-  // Wert aus `base` stehen, die Uhr ist die Quelle.
-  if ($('#f_h') || $('#f_m')) s.durationMin = num(g('f_h')) * 60 + num(g('f_m'));
-
-  if (type === 'cash') {
-    s.stakes = readPick('f_stakes');
-    rememberStakes(s.stakes);
-    s.bb = bbFromStakes(s.stakes);
-    s.players = num(g('f_players'));
-    s.buyin = num(g('f_buyin'));
-    s.cashout = num(g('f_cashout'));
-  } else if (type === 'mtt') {
-    s.buyin = num(g('f_buyin'));
-    s.fee = num(g('f_fee'));
-    s.entries = Math.max(1, num(g('f_entries')) || 1);
-    s.fieldSize = num(g('f_fieldSize'));
-    s.place = num(g('f_place'));
-    s.prize = num(g('f_prize'));
-  } else {
-    s.result = num(g('f_result'));
-    s.game = g('f_game').trim();
-  }
-  return s;
-}
 
 /** Liest Gegner, Tags, Notizen und Foto — der Teil, der im Wizard auf dem
     Details-Schritt steht. Felder, die nicht im DOM stehen, bleiben
@@ -2065,433 +2271,1237 @@ function bbFromStakes(str) {
 }
 
 /* ── Session-Wizard ─────────────────────────────────────────────
-   Zwei Abläufe teilen sich `wiz`:
+   Alle Abläufe teilen sich die Seiten in WIZ_PAGES und `wiz`:
+     'new'     neue Session, live oder nachgetragen
+     'finish'  laufende Session beenden (Cash-out bzw. Ergebnis, Notiz, Prüfen)
+     'edit'    gespeicherte Session: öffnet „Prüfen", jede Zeile führt zu ihrer Seite
+     'live'    Details der laufenden Session ändern, die Uhr läuft weiter
+   `wiz.data` sammelt die Antworten; jede Seite liest nur ihre eigenen
+   Felder (read()), der Rest bleibt beim Blättern unangetastet. */
+let wiz = { mode: 'new', type: 'cash', data: {}, live: false, idx: 0, ret: false };
 
-   • `mode:'new'` — der Klick-für-Klick-Assistent (siehe WIZ_PAGES weiter
-     unten): eine Frage pro Seite, am Ende eine Zusammenfassung zum
-     Bestätigen oder Nachbessern. Gesteuert über `wiz.idx` in der Liste
-     aus `wizSteps()`.
-   • 'edit' / 'finish' / 'live' — das kompakte Zwei-Schritt-Formular
-     (Eckdaten → Details). Beim Bearbeiten will man alles auf einen Blick
-     und nicht durch acht Seiten blättern; beim Abschließen einer
-     laufenden Session fehlt meist nur noch der Cash-out.
-
-   `wiz.data` sammelt die Felder über die Schritte hinweg ein —
-   `readCoreFields()`/`readDetailFields()` (s.o.) lesen dabei jeweils nur,
-   was auf dem aktuellen Schritt im DOM steht, und lassen den Rest von
-   `wiz.data` unangetastet, auch beim Zurückblättern. */
-let wiz = { mode: 'new', type: 'cash', data: {}, step: 1, live: false, idx: 0, ret: false };
-
-const wizTotalSteps = () => 2;
-
-function wizardProgress() {
-  const total = wizTotalSteps();
-  return `<div class="wiz-steps">${Array.from({ length: total }, (_, i) => i + 1).map((n) =>
-    `<span class="wiz-dot${n === wiz.step ? ' on' : ''}${n < wiz.step ? ' done' : ''}"></span>`).join('')}</div>`;
-}
 
 function newSession() {
-  wiz = { mode: 'new', type: db.defaults.type, data: {}, step: 1, live: false, idx: 0, ret: false };
+  wiz = { mode: 'new', type: db.defaults.type, data: {}, live: true, idx: 0, ret: false,
+    picked: false,              // Art und Erfassung auf „Start" gewählt?
+    tpl: null,                  // aus Vorlage gestartet: deren Name
+    saveTpl: true,              // auf „Bereit?" als Vorlage speichern
+    startAgo: 0,                // Start zurückdatieren, Minuten
+    skip: null,                 // Seiten, die eine übernommene Session schon beantwortet
+    stackEvery: db.defaults.stackEvery };  // Stack-Abfrage alle … Minuten
   wizPhoto = null;
-  openWizardStep();
+  openWizPage();
 }
 
+/** Bearbeiten öffnet gleich „Prüfen": jede Zeile führt zu ihrer Seite.
+    Es gibt kein zweites Formular mehr. */
 function editSession(id) {
   const s = db.sessions.find((x) => x.id === id); if (!s) return;
-  wiz = { mode: 'edit', type: s.type, data: Object.assign({}, s), step: 1, live: false, idx: 0, ret: false };
-  openWizardStep();
-}
-
-function openWizardStep() {
-  if (wiz.mode === 'new') return openWizPage();
-  if (wiz.step === wizTotalSteps()) return openWizardDetails();
-  return openWizardCore();
-}
-
-/** Überschrift der Eckdaten/Details-Schritte je Modus. */
-const WIZ_TITLE = {
-  edit: () => TYPES[wiz.type].label + ' bearbeiten',
-  finish: () => 'Session abschließen',
-  live: () => 'Details bearbeiten',
-};
-
-function openWizardCore() {
-  const showDuration = wiz.mode !== 'live';
-  const d = wiz.data.date ? new Date(wiz.data.date) : new Date();
-  const dm = num(wiz.data.durationMin);
-  openSheet(WIZ_TITLE[wiz.mode](), `
-    ${wizardProgress()}
-    <div class="form-grid">
-      <label>${showDuration ? 'Datum &amp; Uhrzeit' : 'Beginn'}<input id="f_date" type="datetime-local" value="${localISO(d)}"></label>
-      <div id="locField">${locationField(wiz.type, wiz.data)}</div>
-      ${showDuration ? `
-      <div class="form-grid two">
-        <label>Dauer — Stunden<input id="f_h" type="number" inputmode="numeric" placeholder="0" value="${dm ? Math.floor(dm / 60) : ''}"></label>
-        <label>Minuten<input id="f_m" type="number" inputmode="numeric" placeholder="0" value="${dm ? dm % 60 : ''}"></label>
-      </div>` : '<div class="hint">Die Dauer kommt von der laufenden Uhr und läuft weiter.</div>'}
-      <div class="divider"></div>
-      <div id="typeFields">${fieldsFor(wiz.type, wiz.data)}</div>
-    </div>
-  `, () => {
-    wiz.data = readCoreFields(wiz.type, wiz.data);
-    wiz.step += 1;
-    openWizardStep();
-  }, 'Weiter');
-  sheetKind = 'wiz';
-  wirePick('f_location');
-  wirePick('f_stakes');
-  if (wiz.mode === 'live') {
-    $('#sheetCancel').textContent = 'Abbrechen';
-    $('#sheetCancel').onclick = () => openLive();
-  } else {
-    $('#sheetCancel').textContent = 'Abbrechen';   // Standard: schließt (closeSheet)
+  const data = JSON.parse(JSON.stringify(s));
+  // Gespeicherte Sessions kennen keine Sitzordnung mehr: Gegner der Reihe
+  // nach auf die Plätze setzen, damit der Tisch sie wieder zeigt.
+  if (s.type === 'cash' && !data.seatMap && (data.playerIds || []).length) {
+    data.seatMap = {};
+    data.playerIds.forEach((pid, i) => { data.seatMap[i + 1] = { pid }; });
+    data.players = Math.max(intNum(data.players) || 6, data.playerIds.length + 1);
   }
-  if (wiz.mode === 'finish') {
-    const f = $(wiz.type === 'cash' ? '#f_cashout' : '#f_prize');
-    if (f) { f.focus(); f.select?.(); }
-  }
+  wiz = { mode: 'edit', type: s.type, data, live: false, picked: true, idx: 0, ret: false };
+  wizPhoto = data.photo || null;
+  wiz.idx = wizSteps().indexOf('summary');
+  openWizPage();
 }
 
-function openWizardDetails() {
-  openSheet(WIZ_TITLE[wiz.mode](), `
-    ${wizardProgress()}
-    <div class="form-grid">
-      ${playersHTML(wiz.data.playerIds)}
-      <div class="divider"></div>
-      ${tagsHTML(wiz.data.tags)}
-      <label>Notizen<textarea id="f_notes" placeholder="Wie lief die Session?">${esc(wiz.data.notes || '')}</textarea></label>
-      <div class="divider"></div>
-      ${photoField(wiz.data.photo)}
-      ${wiz.mode === 'edit' ? '<button type="button" class="btn btn-danger btn-block" id="btnDelete">Session löschen</button>' : ''}
-    </div>
-  `, () => saveWizard(), 'Sichern');
-  sheetKind = 'wiz';
-  wirePhotoField(wiz.data.photo);
-  $('#f_tags').onclick = (e) => {
-    const b = e.target.closest('[data-tag]'); if (!b) return;
-    b.classList.toggle('on');
-  };
-  wireOpponentPicker();
-  const del = $('#btnDelete');
-  if (del) del.onclick = () => {
-    const existing = wiz.data;
-    askSheet('Session löschen',
-      `${TYPES[existing.type].label} vom ${fmtDate(existing.date)} über ${signed(profit(existing))} wird entfernt.`,
-      'Löschen', () => {
-        db.sessions = db.sessions.filter((x) => x.id !== existing.id);
-        save(); closeSheet(); render(); toast('Session gelöscht');
-      }, () => openWizardDetails(), true);
-  };
-  $('#sheetCancel').textContent = 'Zurück';
-  $('#sheetCancel').onclick = () => {
-    wiz.data = readDetailFields(wiz.data);
-    wiz.step -= 1;
-    openWizardStep();
-  };
-}
-
-/** Speichert, was der jeweilige Modus daraus macht — bestehende Session
-    überschreiben oder die laufende abschließen/aktualisieren. Neue Sessions
-    laufen über den Assistenten und `wizFinish()`. */
-function saveWizard() {
-  const s = readDetailFields(wiz.data);
-  s.type = wiz.type;
-  if (wiz.mode === 'edit') {
-    const existing = db.sessions.find((x) => x.id === s.id); if (!existing) return;
-    Object.assign(existing, s); save(); closeSheet(); render();
-    toast('Gespeichert');
-  } else if (wiz.mode === 'finish') {
-    if (!s.id) s.id = uid();
-    db.sessions.push(s); db.live = null; save(); closeSheet(); render();
-    toast('Session gespeichert');
-  } else if (wiz.mode === 'live') {
-    const L = db.live; if (!L) return;
-    L.startedAt = s.date;
-    Object.assign(L.data, s);
-    save(); renderLiveBar(); openLive();
-    toast('Details aktualisiert');
-  }
-}
+/** Nach einem Neuladen geht es auf derselben Seite weiter. */
+function openWizardStep() { openWizPage(); }
 
 /* ── Assistent für neue Sessions ────────────────────────────────
-   Eine Frage pro Seite statt eines Formulars am Stück: erst die Art, dann
-   sofort die Entscheidung „live mitlaufen lassen oder nachträglich
-   eintragen" — davon hängt ab, welche Fragen überhaupt noch kommen (bei
-   einer laufenden Session gibt es weder Cash-out noch Dauer, die liefert
-   die Uhr). Zum Schluss stehen alle Antworten auf einer Seite, jede Zeile
-   führt zum passenden Schritt zurück.
+   Alles per Antippen, die Tastatur nur noch als Notausgang („Tastatur“
+   unter einem Betrag, „+ Neuer Ort“). Der Ablauf hängt an Art und
+   Erfassung:
+
+     Cash live     Start → Eckdaten → Buy-in → Tisch → Bereit
+     Turnier live  Start → Eckdaten → Bereit
+     nachträglich  Start → Eckdaten → Beträge → Wann → Gegner → Notizen → Beleg
+     Abschluss     Cash-out bzw. Ergebnis → Notizen → Beleg
+
+   Auf „Start" stehen oben die Vorlagen: ein Tipp, und die Uhr läuft.
 
    Jede Seite in WIZ_PAGES ist ein kleines Bündel aus:
-     title()   Überschrift des Sheets
-     q()       die Frage
+     q()       die Frage (Überschrift im Beleg-Stil)
      html()    Inhalt
      wire()    Verdrahtung nach dem Einfügen  (optional)
      read()    schreibt die Antwort nach wiz.data  (optional)
-     sum()     Zeilen für die Zusammenfassung: [[Bezeichnung, Wert], …]
-     choice    true = ohne „Weiter"-Knopf, der Tipp blättert selbst weiter
-     next()    abweichende Beschriftung des Weiter-Knopfs
-     onNext()  abweichende Aktion des Weiter-Knopfs
-     focus     true = erstes Eingabefeld gleich aktivieren */
+     sum()     Zeilen für den Beleg: [[Bezeichnung, Wert], …]
+     choice    true = ohne Hauptknopf, ein Tipp blättert selbst weiter
+     next()    Beschriftung des Hauptknopfs
+     onNext()  abweichende Aktion des Hauptknopfs
+     big       großer Hauptknopf (Start) */
 
-/** Die Schrittfolge hängt an Art und Erfassungsart und wird deshalb bei
-    jedem Blättern neu bestimmt, nie zwischengespeichert. */
+/** Die Schrittfolge hängt an Art und Erfassung und wird deshalb bei jedem
+    Blättern neu bestimmt, nie zwischengespeichert. */
 function wizSteps() {
-  const t = wiz.type, live = wiz.live && t !== 'casino';
-  const out = ['type'];
-  if (t !== 'casino') out.push('mode');
+  const t = wiz.type;
+  if (wiz.mode === 'finish') return [t === 'mtt' ? 'result' : 'cashout', 'extras', 'summary'];
+  if (wiz.mode === 'live') return t === 'cash' ? ['setup', 'buyin', 'table', 'summary'] : ['setup', 'summary'];
+  const out = ['start'];
+  if (!wiz.picked) return out;
+  const live = wiz.live && t !== 'casino';
   if (t === 'cash') {
-    out.push('stakes', 'location', 'seats', 'buyin');
-    if (!live) out.push('cashout');
-  } else if (t === 'mtt') {
-    out.push('location', 'buyin');
-    if (!live) out.push('result');
-  } else {
-    out.push('location', 'game', 'result');
+    out.push('setup', 'buyin');
+    if (live) return out.concat('table', 'ready');
+    return out.concat('cashout', 'when', 'table', 'extras', 'summary');
   }
-  if (!live) out.push('when');
-  out.push('opponents');
-  if (!live) out.push('extras');
-  out.push('summary');
+  if (t === 'mtt') {
+    out.push('setup');
+    if (live) return out.concat('ready');
+    return out.concat('result', 'when', 'opponents', 'extras', 'summary');
+  }
+  return out.concat('setup', 'result', 'extras', 'summary');
+}
+
+/** Seite überspringen? Nur beim Vorwärts- und Zurückblättern; über
+    „Prüfen" bleibt jede Seite erreichbar. */
+const wizSkips = (k) => !!(wiz.skip && wiz.skip[k]);
+
+/** Eine frühere Session als Grundlage: Spiel, Ort, Buy-in und Tisch sind
+    damit beantwortet, es fehlen Ergebnis, Wann und Notiz. */
+function copyPast(id) {
+  const s = db.sessions.find((x) => x.id === id); if (!s) return;
+  const data = {};
+  TPL_FIELDS.concat(['playerIds']).forEach((k) => { if (s[k] != null && s[k] !== '') data[k] = JSON.parse(JSON.stringify(s[k])); });
+  delete data.seatMap;
+  if (s.type === 'mtt') data.entries = 1;
+  wiz.type = s.type; wiz.data = data; wiz.picked = true; wiz.live = false;
+  wiz.skip = { setup: s.type !== 'casino', buyin: true, table: true, opponents: true };
+  wizPhoto = null;
+  const steps = wizSteps();
+  wiz.idx = 1;
+  while (wiz.idx < steps.length - 1 && wizSkips(steps[wiz.idx])) wiz.idx += 1;
+  openWizPage();
+}
+
+/** Die letzten verschiedenen Sessions zum Übernehmen, neueste zuerst. */
+function pastChoices() {
+  const seen = new Set(), out = [];
+  [...db.sessions].sort((a, b) => new Date(b.date) - new Date(a.date)).forEach((s) => {
+    const k = [s.type, s.location, s.stakes, num(s.buyin), num(s.fee), s.game].join('|');
+    if (seen.has(k) || out.length >= 3) return;
+    seen.add(k); out.push(s);
+  });
   return out;
 }
 
+/* ── Bausteine im Beleg-Stil ────────────────────────────────────
+   Gestaltet wie ein Kassenbeleg: der Betrag, um den es geht, steht groß
+   auf einer Linie; Nebenwerte sind Belegzeilen; am Ende steht der ganze
+   Beleg mit dem Saldo. Zahlen kommen aus Knöpfen, nicht aus der Tastatur. */
+
+/** Gespeicherte Zahl zum Vorbelegen eines Feldes, mit deutschem Komma. */
+function wzIn(v) {
+  if (v == null || v === '' || Number(v) === 0) return '';
+  return esc(String(v).replace('.', ','));
+}
+
+const wzNote = (t) => `<p class="wz-note">${t}</p>`;
+const wzSec = (t) => `<div class="wz-sec">${t}</div>`;
+
+/** Auswahl als Liste großer Zeilen: Titel und eine Zeile, was dazugehört. */
+function wzOptions(opts, cur, id) {
+  return `<div class="wz-opts" id="${id || 'wizPick'}">${opts.map(([v, t, n]) =>
+    `<button type="button" class="wz-opt${v === cur ? ' on' : ''}" data-val="${v}">
+       <span class="wz-opt-t">${t}</span><span class="wz-opt-n">${n}</span></button>`).join('')}</div>`;
+}
+
+/** Knopfreihe mit genau einer Auswahl, z.B. Startzeit oder Stack-Abfrage.
+    `opts`: [[Wert, Beschriftung], …]; gelesen wird über segVal(id). */
+function segPick(id, opts, cur, cls) {
+  return `<div class="wz-seg${cls ? ' ' + cls : ''}" id="${id}">${opts.map(([v, l]) =>
+    `<button type="button" data-val="${esc(v)}"${String(v) === String(cur) ? ' class="on"' : ''}>${esc(l)}</button>`).join('')}</div>`;
+}
+function wireSeg(id, onPick) {
+  const box = $('#' + id); if (!box) return;
+  box.onclick = (e) => {
+    const b = e.target.closest('[data-val]'); if (!b) return;
+    $$('button', box).forEach((x) => x.classList.toggle('on', x === b));
+    if (onPick) onPick(b.dataset.val);
+  };
+}
+function segVal(id) {
+  const on = $('#' + id + ' button.on');
+  return on ? on.dataset.val : null;
+}
+
+/** Ganze Zahl aus „20.000" oder „20000" — num() hielte den Punkt für ein Komma. */
+const intNum = (v) => parseInt(String(v == null ? '' : v).replace(/[^\d]/g, ''), 10) || 0;
+
+/* ── Betragswähler ──────────────────────────────────────────────
+   Großer Betrag oben, darunter Vorgaben, ±-Stufen und (für Geld) Chips
+   zum Draufpacken. Der Wert steht in einem versteckten Textfeld mit der
+   Kennung `id`: so lesen wizNum() und das Wiederherstellen nach einem
+   Neuladen ihn wie jedes andere Feld. „Tastatur" klappt genau dieses
+   Feld auf, für krumme Beträge.
+
+   o: { unit:'€'|'chips', presets:[[Wert, Unterzeile]], steps:[…],
+        chips:[…], sub:(v)=>Text, min }                                 */
+function amtFmt(v, unit) {
+  return unit === 'chips' ? nf0.format(v) : nfa.format(v) + ' €';
+}
+
+function amtPick(id, value, o) {
+  o = o || {};
+  const v = num(value);
+  const preset = (o.presets || []).map(([pv, sub]) =>
+    `<button type="button" data-set="${pv}"${pv === v ? ' class="on"' : ''}>
+       <b>${esc(amtFmt(pv, o.unit))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</button>`).join('');
+  const step = (o.steps || []).map((d) =>
+    `<button type="button" data-add="${d}" class="${d < 0 ? 'm' : 'p'}">${d < 0 ? '−' : '+'}${esc(o.unit === 'chips' ? nf0.format(Math.abs(d)) : nfa.format(Math.abs(d)))}</button>`).join('');
+  const chips = (o.chips || []).map((d, i) =>
+    `<button type="button" class="pchip pchip-${i}" data-add="${d}"><span>${esc(nfa.format(d))}</span></button>`).join('');
+  // Abschnittsnamen wie im Entwurf; o.labels === false lässt sie weg,
+  // wenn die Seite den Betrag schon selbst überschreibt (Preisgeld).
+  const lb = (t) => (o.labels === false || !t ? '' : wzSec(t));
+  // o.pad: Ziffernblock gleich offen (Cash-out, Ergebnis, Stack). Sonst
+  // stehen Stufen und Chips da und der Ziffernblock klappt auf Wunsch auf.
+  const more = (step || o.steps2 || chips) && !o.pad;
+  return `<div class="amt${o.pad ? ' padded' : ''}" id="${id}_amt" data-unit="${o.unit || 'eur'}" data-min="${o.min == null ? 0 : o.min}">
+      ${o.label ? `<div class="amt-l">${esc(o.label)}</div>` : ''}
+      <div class="amt-v num" id="${id}_show">${esc(amtFmt(v, o.unit))}</div>
+      <div class="amt-subw"><span class="amt-sub" id="${id}_sub"></span></div>
+      ${preset ? `<div class="amt-pre">${preset}</div>` : ''}
+      ${more ? `<div class="amt-more" id="${id}_more">
+        ${step ? `${lb(o.stepLabel || 'Feinjustieren')}<div class="amt-step">${step}</div>` : ''}
+        ${o.steps2 ? `<div class="amt-step">${o.steps2.map((d) =>
+          `<button type="button" data-add="${d}" class="${d < 0 ? 'm' : 'p'}">${d < 0 ? '−' : '+'}${esc(nfa.format(Math.abs(d)))}</button>`).join('')}</div>` : ''}
+        ${chips ? `${lb('Oder Chips antippen')}<div class="amt-chips">${chips}</div>` : ''}
+      </div>` : ''}
+      ${padHTML(id, o)}
+      <input id="${id}" class="amt-in hidden" type="text" value="${esc(commaNum(v))}" aria-hidden="true" tabindex="-1">
+      ${o.pad ? '' : `<button type="button" class="amt-kbd" data-kbd>${PAD_ICON}Krummer Betrag? Ziffernblock</button>`}
+    </div>`;
+}
+
+/* ── Ziffernblock ───────────────────────────────────────────────
+   Gehört zur App statt zur Systemtastatur: verdeckt nichts, hat immer
+   ein Komma und braucht kein Minus (das Vorzeichen kommt aus einem
+   eigenen Schalter). Der erste Tipp nach einer Vorgabe ersetzt den
+   Betrag, danach wird angehängt. */
+const PAD_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01"/></svg>';
+const padFresh = {};
+function padHTML(id, o) {
+  const k = (c, cls, lbl) => `<button type="button" data-key="${c}"${cls ? ` class="${cls}"` : ''}${lbl ? ` aria-label="${lbl}"` : ''}>${
+    c === 'del' ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 5H9l-7 7 7 7h12z"/><path d="M17 9l-6 6M11 9l6 6"/></svg>' : c}</button>`;
+  const comma = o.unit === 'chips' ? '<span></span>' : k(',', 'fn', 'Komma');
+  return `<div class="amt-pad num${o.pad ? '' : ' hidden'}" id="${id}_pad">
+      ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => k(n)).join('')}${comma}${k(0)}${k('del', 'fn', 'Löschen')}
+    </div>`;
+}
+/** Klappt den Ziffernblock auf; Stufen und Chips weichen ihm. */
+function amtShowPad(id) {
+  const pad = $('#' + id + '_pad'); if (!pad) return;
+  pad.classList.remove('hidden');
+  const more = $('#' + id + '_more'); if (more) more.classList.add('hidden');
+  const box = $('#' + id + '_amt'); if (box) box.classList.add('padded');
+  $$('[data-kbd]').forEach((b) => b.classList.add('hidden'));
+  padFresh[id] = true;
+}
+function padKey(id, key) {
+  const inp = $('#' + id); if (!inp) return;
+  const chips = ($('#' + id + '_amt') || {}).dataset?.unit === 'chips';
+  let t = padFresh[id] !== false ? '' : String(inp.value || '');
+  padFresh[id] = false;
+  if (key === 'del') t = t.slice(0, -1);
+  else if (key === ',') { if (!chips && !t.includes(',')) t = (t || '0') + ','; }
+  else {
+    const [a, b] = t.split(',');
+    if (b != null ? b.length < 2 : (a || '').length < (chips ? 9 : 7)) t = (t === '0' ? '' : t) + key;
+  }
+  inp.value = t;
+  amtRefresh(id);
+}
+
+/** Hängt die Knöpfe an. `sub(v)` liefert die Zeile unter dem Betrag,
+    `onChange(v)` läuft nach jeder Änderung. */
+const amtHooks = {};
+function wireAmt(id, sub, onChange) {
+  const box = $('#' + id + '_amt'), inp = $('#' + id);
+  if (!box || !inp) return;
+  amtHooks[id] = { sub, onChange };
+  box.onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.hasAttribute('data-kbd')) { amtShowPad(id); return; }
+    if (b.dataset.key != null) { padKey(id, b.dataset.key); return; }
+    let v = amtValue(id);
+    if (b.dataset.set != null) v = num(b.dataset.set);
+    else if (b.dataset.add != null) v = v + num(b.dataset.add);
+    else return;
+    padFresh[id] = true;
+    amtSet(id, v);
+  };
+  padFresh[id] = true;
+  amtRefresh(id);
+}
+function amtValue(id) {
+  const inp = $('#' + id); if (!inp) return 0;
+  const box = $('#' + id + '_amt');
+  return box && box.dataset.unit === 'chips' ? intNum(inp.value) : num(inp.value);
+}
+function amtSet(id, v) {
+  const box = $('#' + id + '_amt'), inp = $('#' + id); if (!inp) return;
+  const min = box ? num(box.dataset.min) : 0;
+  v = Math.max(min, Math.round(v * 100) / 100);
+  inp.value = box && box.dataset.unit === 'chips' ? String(Math.round(v)) : commaNum(v);
+  amtRefresh(id);
+}
+/** Anzeige, Unterzeile und markierte Vorgabe zum aktuellen Wert. */
+function amtRefresh(id) {
+  const box = $('#' + id + '_amt'); if (!box) return;
+  const v = amtValue(id);
+  const unit = box.dataset.unit === 'chips' ? 'chips' : 'eur';
+  // Beim Tippen steht da, was getippt wurde („73," statt „73 €"), sonst
+  // sähe man das Komma erst nach der nächsten Ziffer.
+  const raw = padFresh[id] === false && unit === 'eur' ? String($('#' + id).value || '0') : '';
+  $('#' + id + '_show').textContent = (box.dataset.neg === '1' && v ? '−' : '') + (raw ? raw + ' €' : amtFmt(v, unit));
+  $$('[data-set]', box).forEach((b) => b.classList.toggle('on', num(b.dataset.set) === v));
+  const h = amtHooks[id] || {};
+  const sub = $('#' + id + '_sub');
+  if (sub) { const t = h.sub ? h.sub(v) : ''; sub.textContent = t || ''; sub.classList.toggle('hidden', !t); }
+  if (h.onChange) h.onChange(v);
+}
+/** Nach dem Wiederherstellen stehen nur die Rohwerte in den Feldern. */
+function amtRefreshAll() { $$('.amt').forEach((b) => amtRefresh(b.id.replace(/_amt$/, ''))); }
+
+/** Stufen passend zur Größenordnung: bei 20 € in Euro, bei 1.000 € in Fünfzigern. */
+function amtSteps(scale) {
+  if (scale <= 60) return [-5, -1, 1, 5];
+  if (scale <= 600) return [-50, -10, 10, 50];
+  return [-500, -100, 100, 500];
+}
+function amtChips(scale) {
+  if (scale <= 60) return [1, 5, 10, 25];
+  if (scale <= 600) return [5, 25, 100, 500];
+  return [25, 100, 500, 1000];
+}
+
+/** Zähler für ganze Zahlen (Platz, Feldgröße, Spieler): − Wert + und Vorgaben. */
+function countPick(id, value, o) {
+  o = o || {};
+  const v = intNum(value);
+  if (o.seg && o.chips) {
+    // Entwurf: eine Reihe gängiger Werte, „+" klappt den Zähler für alles
+    // andere auf. Steht schon ein anderer Wert drin, ist er offen.
+    const free = !!v && !o.chips.includes(v);
+    const lab = (c) => esc(o.labels && o.labels[c] ? o.labels[c] : String(c));
+    return `<div class="cnt-seg${o.flow ? ' flow' : ''}" id="${id}_chips">${o.chips.map((c) =>
+        `<button type="button" data-set="${c}"${c === v ? ' class="on"' : ''}>${lab(c)}</button>`).join('')}
+        <button type="button" data-more aria-label="Anderer Wert"${free ? ' class="on"' : ''}>${o.flow ? '+ Andere' : '+'}</button></div>
+      <div class="cnt${free ? '' : ' hidden'}" id="${id}_cnt" data-min="${o.min || 0}" data-max="${o.max || 9999}">
+        <button type="button" data-add="-1" aria-label="weniger">−</button>
+        <div class="cnt-v"><span id="${id}_show">${v ? esc(o.fmt ? o.fmt(v) : v) : '–'}</span>
+          ${o.unit ? `<small>${esc(o.unit)}</small>` : ''}</div>
+        <button type="button" data-add="1" aria-label="mehr">+</button>
+        <input id="${id}" class="hidden" type="text" value="${v || ''}">
+      </div>`;
+  }
+  return `<div class="cnt" id="${id}_cnt" data-min="${o.min || 0}" data-max="${o.max || 9999}">
+      <button type="button" data-add="-1" aria-label="weniger">−</button>
+      <div class="cnt-v"><span id="${id}_show">${v ? esc(o.fmt ? o.fmt(v) : v) : '–'}</span>
+        ${o.unit ? `<small>${esc(o.unit)}</small>` : ''}</div>
+      <button type="button" data-add="1" aria-label="mehr">+</button>
+      <input id="${id}" class="hidden" type="text" value="${v || ''}">
+    </div>
+    ${o.chips ? `<div class="cnt-chips" id="${id}_chips">${o.chips.map((c) =>
+      `<button type="button" data-set="${c}"${c === v ? ' class="on"' : ''}>${c}</button>`).join('')}</div>` : ''}`;
+}
+function wireCount(id, fmt, onChange) {
+  const box = $('#' + id + '_cnt'), inp = $('#' + id), chips = $('#' + id + '_chips');
+  if (!box || !inp) return;
+  const set = (v) => {
+    v = Math.min(num(box.dataset.max), Math.max(num(box.dataset.min), v));
+    inp.value = v ? String(v) : '';
+    $('#' + id + '_show').textContent = v ? (fmt ? fmt(v) : String(v)) : '–';
+    if (chips) {
+      let hit = false;
+      $$('[data-set]', chips).forEach((b) => { const on = intNum(b.dataset.set) === v; b.classList.toggle('on', on); hit = hit || on; });
+      const more = $('[data-more]', chips);
+      if (more) more.classList.toggle('on', !hit && !box.classList.contains('hidden'));
+    }
+    if (onChange) onChange(v);
+  };
+  box.onclick = (e) => {
+    const b = e.target.closest('[data-add]'); if (!b) return;
+    set(intNum(inp.value) + Number(b.dataset.add));
+  };
+  if (chips) chips.onclick = (e) => {
+    if (e.target.closest('[data-more]')) { box.classList.remove('hidden'); set(intNum(inp.value) || num(box.dataset.min)); return; }
+    const b = e.target.closest('[data-set]'); if (!b) return;
+    set(intNum(b.dataset.set));
+  };
+}
+
+/** Was je Art abgefragt wird, damit die Wahl nicht blind geschieht. */
+const WIZ_TYPE_NOTE = {
+  cash: 'Blinds, Buy-in und Cash-out',
+  mtt: 'Buy-in, Platzierung und Preisgeld',
+  casino: 'Spiel und Ergebnis',
+};
+
+/* ── Vorlagen ───────────────────────────────────────────────────
+   Eine Vorlage ist eine fertig ausgefüllte Session ohne Ergebnis: Ort,
+   Blinds, Buy-in, Tisch, Takt der Stack-Abfrage. Sie entsteht auf
+   „Bereit?" mit einem Schalter und startet später mit einem Tipp. */
+const TPL_FIELDS = ['stakes', 'bb', 'location', 'players', 'buyin', 'fee', 'startStack',
+  'game', 'playerIds', 'seatMap', 'fieldSize'];
+
+function tplName(type, d) {
+  if (type === 'cash') return [d.location, d.stakes].filter(Boolean).join(' ') || 'Cash Game';
+  if (type === 'mtt') return [d.location || 'Turnier', money(num(d.buyin) + num(d.fee))].join(', ');
+  return [d.location, d.game].filter(Boolean).join(', ') || 'Casino';
+}
+
+/** Kurzbeschreibung unter dem Namen der Vorlage. */
+function tplMeta(t) {
+  const d = t.data, out = [];
+  if (t.type === 'cash') { if (d.buyin) out.push(money(num(d.buyin))); if (d.players) out.push(d.players + ' Spieler'); }
+  if (t.type === 'mtt') { out.push(money(num(d.buyin)) + ' + ' + money(num(d.fee))); if (d.startStack) out.push(nf0.format(d.startStack) + ' Chips'); }
+  if (t.type === 'casino') out.push('Ergebnis eintragen');
+  if (t.type !== 'casino' && t.stackEvery) out.push('Stack alle ' + t.stackEvery + ' Min');
+  return out;
+}
+
+/** Legt eine Vorlage an oder frischt die gleiche auf (gleiche Art, Ort,
+    Blinds und Buy-in): so wächst die Liste nicht bei jeder Session. */
+function saveTemplate(type, d, stackEvery) {
+  const data = {};
+  TPL_FIELDS.forEach((k) => { if (d[k] != null && d[k] !== '') data[k] = d[k]; });
+  const same = db.templates.find((t) => t.type === type && (t.data.location || '') === (data.location || '')
+    && (t.data.stakes || '') === (data.stakes || '') && num(t.data.buyin) === num(data.buyin)
+    && num(t.data.fee) === num(data.fee) && (t.data.game || '') === (data.game || ''));
+  if (same) {
+    Object.assign(same.data, data);
+    same.stackEvery = stackEvery;
+    same.used = Date.now();
+    return same;
+  }
+  const t = { id: uid(), name: tplName(type, data), type, data, stackEvery, used: Date.now() };
+  db.templates.push(t);
+  return t;
+}
+
+const tplsSorted = () => [...db.templates].sort((a, b) => (b.used || 0) - (a.used || 0));
+
+/** Ein Tipp auf eine Vorlage: Cash und Turnier starten sofort live,
+    Casino springt direkt zum Ergebnis. */
+function startTemplate(id) {
+  const t = db.templates.find((x) => x.id === id); if (!t) return;
+  t.used = Date.now();
+  const data = JSON.parse(JSON.stringify(t.data));
+  if (t.type === 'casino') {
+    wiz = { mode: 'new', type: 'casino', data, live: false, picked: true, idx: 0, ret: false,
+      tpl: t.id, startAgo: 0, stackEvery: 0, saveTpl: false };
+    wiz.data.date = new Date().toISOString();
+    wiz.idx = wizSteps().indexOf('result');
+    save(); openWizPage();
+    return;
+  }
+  startLive(t.type, Object.assign({ id: uid() }, data), { ago: 0, every: t.stackEvery || 0, tpl: t.name });
+}
+
+function openTemplates() {
+  const list = tplsSorted();
+  openSheet('Vorlagen', `<div class="wz">
+      <div class="wz-q" role="heading" aria-level="2">Vorlagen verwalten</div>
+      ${list.length ? `<div class="tpl-list">${list.map((t) => `
+        <div class="tpl-row tpl-edit">
+          <div class="tpl-tx"><b>${esc(t.name)}</b><small>${esc(TYPES[t.type].label)} · ${esc(tplMeta(t).join(' · '))}</small></div>
+          <button type="button" class="btn btn-sm" data-ren="${t.id}">Umbenennen</button>
+          <button type="button" class="btn btn-sm btn-danger" data-del="${t.id}">Löschen</button>
+        </div>`).join('')}</div>`
+        : wzNote('Noch keine Vorlagen. Auf „Bereit?“ legst Du mit dem Schalter „Als Vorlage speichern“ eine an.')}
+    </div>`, null);
+  setSheetBack(() => openWizPage());
+  $('#sheetCancel').onclick = () => openWizPage();
+  $('#sheetBody').onclick = (e) => {
+    const r = e.target.closest('[data-ren]'), d = e.target.closest('[data-del]');
+    if (r) {
+      const t = db.templates.find((x) => x.id === r.dataset.ren); if (!t) return;
+      askText('Vorlage umbenennen', 'Name', { value: t.name, okLabel: 'Übernehmen' }, (v) => {
+        if (v.trim()) t.name = v.trim();
+        save(); openTemplates();
+      }, openTemplates);
+    }
+    if (d) {
+      const t = db.templates.find((x) => x.id === d.dataset.del); if (!t) return;
+      askSheet('Vorlage löschen', `„${t.name}“ wird entfernt. Deine Sessions bleiben.`, 'Löschen', () => {
+        db.templates = db.templates.filter((x) => x.id !== t.id);
+        save(); openTemplates(); toast('Vorlage gelöscht');
+      }, openTemplates, true);
+    }
+  };
+}
+
+/* ── Tisch ──────────────────────────────────────────────────────
+   Die Plätze stehen rund um einen ovalen Tisch, Du sitzt unten. Ein
+   Platz bekommt einen bekannten Gegner oder nur einen Typ („Fisch“), ohne
+   dass dafür ein Gegner angelegt wird. seatMap: {Platznummer: {pid} |
+   {style}}; playerIds entsteht daraus. */
+let tableSel = null;
+/* Auswahl für einen neuen Gegner am gewählten Sitz. Lebt außerhalb des
+   HTML, weil der Tisch bei jedem Tipp auf einen Sitz neu gezeichnet wird. */
+let tableNew = { style: '', looks: [] };
+
+function seatPos(i, n) {
+  // Platz 0 (Du) unten in der Mitte, die anderen im Uhrzeigersinn.
+  const a = Math.PI / 2 + (i / n) * Math.PI * 2;
+  return { x: 50 + Math.cos(a) * 41, y: 50 + Math.sin(a) * 44 };
+}
+
+/** Gegner nach „zuletzt gesehen", die nicht schon am Tisch sitzen. */
+function recentPlayers(exclude) {
+  const last = {};
+  db.sessions.forEach((s) => (s.playerIds || []).forEach((pid) => {
+    if (!last[pid] || s.date > last[pid]) last[pid] = s.date;
+  }));
+  return db.players.filter((p) => !exclude.includes(p.id))
+    .sort((a, b) => (last[b.id] || b.createdAt || '').localeCompare(last[a.id] || a.createdAt || ''));
+}
+
+function tableHTML() {
+  const n = Math.min(10, Math.max(2, intNum(wiz.data.players) || 6));
+  const map = wiz.data.seatMap || {};
+  const seats = [];
+  for (let i = 0; i < n; i++) {
+    const p = seatPos(i, n), s = map[i];
+    let inner, name, cl = 'seat';
+    // Im Kreis steht der Typ als Wort statt eines Emojis; ohne Typ die
+    // Anfangsbuchstaben. Darunter der Name, bei Fremden ihr Aussehen.
+    if (i === 0) { inner = 'Du'; name = ''; cl += ' me'; }
+    else if (s && s.pid && playerById(s.pid)) { const pl = playerById(s.pid); inner = seatAv(pl); name = seatName(pl); }
+    else if (s && s.style && P_STYLES[s.style]) { inner = styleShort(s.style); name = 'Sitz ' + (i + 1); cl += ' typ'; }
+    else { inner = '+'; name = 'Sitz ' + (i + 1); cl += ' empty'; }
+    if (tableSel === i) cl += ' sel';
+    seats.push(`<button type="button" class="${cl}" data-seat="${i}" style="left:${p.x}%;top:${p.y}%">
+      <span class="seat-av${inner.length > 2 ? ' tx' : ''}">${esc(inner)}</span>${name ? `<span class="seat-nm">${esc(name)}</span>` : ''}</button>`);
+  }
+  const taken = Object.values(map).map((s) => s && s.pid).filter(Boolean);
+  let picker = '';
+  if (tableSel != null && tableSel > 0) {
+    const cur = map[tableSel], nr = tableSel + 1;
+    const known = recentPlayers(taken).slice(0, 12);
+    picker = `<div class="tpick r4-tpick">
+      <div class="tpick-h">Sitz ${nr}${cur ? ' ändern' : ' besetzen'}</div>
+      ${known.length ? `<div class="r4-lbl">Bekannt</div>
+      <div class="chippick flow">${known.map((p) => `<button type="button" data-pid="${p.id}">${esc(seatName(p))}${
+        p.style && p.style !== 'unknown' && !seatName(p).includes(styleLabel(p.style)) ? ` <small>${esc(styleLabel(p.style))}</small>` : ''}</button>`).join('')}</div>` : ''}
+      ${newOppFieldsHTML('tb', tableNew.style, tableNew.looks)}
+      <button type="button" class="btn btn-block btn-primary r4-set" data-newset>Sitz ${nr} setzen</button>
+      <button type="button" class="r4-sub" data-newp>Namen tippen</button>
+      ${cur ? `<button type="button" class="btn btn-block btn-danger" data-clear>Sitz ${nr} leeren</button>` : ''}
+    </div>`;
+  }
+  return `<div class="ptable"><div class="felt"><span><b>${esc(wiz.data.stakes || TYPES[wiz.type].label)}</b>${esc(wiz.data.location || '')}<br>${n} Plätze</span></div>${seats.join('')}</div>
+    ${picker || wzNote('Sitz antippen, dann einen Gegner wählen. Fremde bekommen Typ und Aussehen statt eines Namens. Der Schritt ist freiwillig.')}`;
+}
+
+/** Text im runden Platz: Typ, sonst Anfangsbuchstaben. */
+function seatAv(p) {
+  if (p.style && p.style !== 'unknown' && P_STYLES[p.style]) return styleShort(p.style);
+  return seatName(p).split(/[\s,]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+}
+
+function wireTable() {
+  const body = $('#wzTable'); if (!body) return;
+  const redraw = () => { body.innerHTML = tableHTML(); };
+  const put = (val) => {
+    wiz.data.seatMap = Object.assign({}, wiz.data.seatMap || {});
+    if (val) wiz.data.seatMap[tableSel] = val; else delete wiz.data.seatMap[tableSel];
+    wiz.data.playerIds = Object.values(wiz.data.seatMap).map((s) => s.pid).filter(Boolean);
+    // Nach dem Besetzen gleich zum nächsten freien Platz
+    const n = Math.min(10, Math.max(2, intNum(wiz.data.players) || 6));
+    let next = null;
+    for (let k = 1; k < n; k++) { const j = ((tableSel - 1 + k) % (n - 1)) + 1; if (!wiz.data.seatMap[j]) { next = j; break; } }
+    tableSel = val ? next : tableSel;
+    tableNew = { style: '', looks: [] };
+    redraw();
+  };
+  // Typ und Aussehen nur merken, nicht neu zeichnen: sonst springt die
+  // Ansicht bei jedem Tipp.
+  const sync = () => { tableNew = readNewOpp('tb'); if (tableNew.style === 'unknown') tableNew.style = ''; };
+  body.onclick = (e) => {
+    const st = e.target.closest('[data-seat]');
+    if (st) {
+      const i = Number(st.dataset.seat);
+      tableSel = i === 0 || tableSel === i ? null : i;
+      tableNew = { style: '', looks: [] };
+      redraw(); return;
+    }
+    const p = e.target.closest('[data-pid]'); if (p) { put({ pid: p.dataset.pid }); return; }
+    if (toggleNewOpp(e, 'tb')) { sync(); return; }
+    if (e.target.closest('[data-clear]')) { put(null); return; }
+    if (e.target.closest('[data-newset]')) {
+      // Mit Aussehen wird ein echter Gegner angelegt, der beim nächsten Mal
+      // unter „Bekannt“ steht. Nur ein Typ ohne Aussehen bleibt wie bisher
+      // ein namenloser Platz: „Sitz 4 (Fisch)“ wäre nächste Woche niemand.
+      sync();
+      if (tableNew.looks.length) {
+        const pl = createAnonPlayer(tableSel + 1, tableNew.style, tableNew.looks);
+        put({ pid: pl.id });
+      } else if (tableNew.style) put({ style: tableNew.style });
+      else toast('Typ oder Merkmal antippen');
+      return;
+    }
+    if (e.target.closest('[data-newp]')) {
+      sync();
+      const seat = tableSel, o = Object.assign({}, tableNew);
+      const back = () => openWizPage();
+      askText('Neuer Gegner', 'Name', { placeholder: 'Name', okLabel: 'Hinzufügen' }, (v) => {
+        if (String(v || '').trim()) {
+          const pl = createAnonPlayer(seat + 1, o.style, o.looks, v);
+          tableSel = seat; put({ pid: pl.id });
+        }
+        back();
+      }, back);
+    }
+  };
+}
+
+/* ── Wann ────────────────────────────────────────────────────────
+   Ein Kalender der letzten drei Wochen statt des Datumsfelds von Android,
+   Beginn und Dauer als Chips. Punkte markieren Tage mit Sessions. */
+const hm =(d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+/** Ohne Angabe: abends ab 20 Uhr, vor 22 Uhr eher gestern als heute. */
+function defaultPastStart() {
+  const d = new Date();
+  if (d.getHours() < 22) d.setDate(d.getDate() - 1);
+  d.setHours(20, 0, 0, 0);
+  return d;
+}
+
+function calGrid(off, sel) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const first = new Date(today);
+  first.setDate(first.getDate() - ((first.getDay() + 6) % 7) - 14 - off * 21);
+  const played = new Set(db.sessions.map((s) => dayKey(new Date(s.date))));
+  const cells = [];
+  for (let i = 0; i < 21; i++) {
+    const d = new Date(first); d.setDate(first.getDate() + i);
+    const k = dayKey(d);
+    const cl = [played.has(k) ? 'has' : '', k === sel ? 'on' : '', d.getTime() === today.getTime() ? 'today' : ''].filter(Boolean).join(' ');
+    cells.push(d > today
+      ? `<button type="button" class="fut" disabled>${d.getDate()}</button>`
+      : `<button type="button" data-val="${k}"${cl ? ` class="${cl}"` : ''} aria-label="${esc(fmtDate(d.toISOString()))}">${d.getDate()}</button>`);
+  }
+  const last = new Date(first); last.setDate(first.getDate() + 20);
+  const mo = (d, m) => d.toLocaleDateString('de-DE', { month: m });
+  const label = mo(first, 'long') === mo(last, 'long') ? `${mo(last, 'long')} ${last.getFullYear()}`
+    : `${mo(first, 'short')} bis ${mo(last, 'short')} ${last.getFullYear()}`;
+  return { cells: cells.join(''), label };
+}
+
+function whenHTML() {
+  const d = wiz.data.date ? new Date(wiz.data.date) : defaultPastStart();
+  const sel = dayKey(d);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  // Liegt der Tag weiter zurück, gleich die passenden drei Wochen zeigen.
+  const back = Math.floor((today - new Date(sel + 'T00:00')) / 864e5);
+  wiz.calOff = back > 20 ? Math.floor((back + ((today.getDay() + 6) % 7) - 14) / 21) : 0;
+  const g = calGrid(wiz.calOff, sel);
+  const t = hm(d);
+  const times = [];
+  for (let h = 12; h < 24; h++) times.push(`${String(h).padStart(2, '0')}:00`, `${String(h).padStart(2, '0')}:30`);
+  if (!times.includes(t)) times.push(t);
+  times.sort();
+  const dm = intNum(wiz.data.durationMin) || 240;
+  const durs = { 2: '1 Std', 4: '2 Std', 6: '3 Std', 8: '4 Std', 10: '5 Std' };
+  return `<div class="cal-nav"><span class="lbl" id="f_calLbl">${esc(g.label)}</span>
+      <button type="button" class="foot-link" data-cal="1">Früher</button>
+      <button type="button" class="foot-link" data-cal="-1"${wiz.calOff ? '' : ' disabled'}>Später</button></div>
+    <div class="cal num"><span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span>Sa</span><span>So</span></div>
+    <div class="cal cal-d num" id="f_day">${g.cells}</div>
+    ${wzSec('Beginn')}
+    ${segPick('f_start', times.map((x) => [x, x]), t, 'scroll num')}
+    ${wzSec('Dauer')}
+    ${countPick('f_dur', Math.max(1, Math.round(dm / 30)), { min: 1, max: 48, fmt: (v) => fmtDur(v * 30),
+      seg: true, flow: true, chips: [2, 4, 6, 8, 10], labels: durs })}
+    <div class="when-sum"><b class="num" id="f_whenSum"></b></div>`;
+}
+function whenText() {
+  const day = segVal('f_day'), t = segVal('f_start') || '20:00';
+  const dur = (intNum($('#f_dur') && $('#f_dur').value) || 8) * 30;
+  if (!day) return 'Tag wählen';
+  const a = new Date(day + 'T' + t), b = new Date(a.getTime() + dur * 60000);
+  return `${WD_SHORT[a.getDay()]} ${a.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}, ${hm(a)} bis ${hm(b)}`;
+}
+function wireWhen() {
+  const upd = () => { const el = $('#f_whenSum'); if (el) el.textContent = whenText(); };
+  wireSeg('f_day', upd);
+  wireSeg('f_start', upd);
+  wireCount('f_dur', (v) => fmtDur(v * 30), upd);
+  const nav = $('.cal-nav');
+  nav.onclick = (e) => {
+    const b = e.target.closest('[data-cal]'); if (!b || b.disabled) return;
+    wiz.calOff = Math.max(0, (wiz.calOff || 0) + Number(b.dataset.cal));
+    const g = calGrid(wiz.calOff, segVal('f_day'));
+    $('#f_day').innerHTML = g.cells;
+    $('#f_calLbl').textContent = g.label;
+    $('[data-cal="-1"]', nav).disabled = !wiz.calOff;
+  };
+  // Gewählte Uhrzeit in die Mitte der Leiste holen
+  const box = $('#f_start'), on = box && $('button.on', box);
+  if (on) box.scrollLeft = on.offsetLeft - box.clientWidth / 2 + on.offsetWidth / 2;
+  upd();
+}
+function readWhen() {
+  const day = segVal('f_day'), t = segVal('f_start') || '20:00';
+  wiz.data.durationMin = (intNum($('#f_dur').value) || 8) * 30;
+  const d = day ? new Date(day + 'T' + t) : defaultPastStart();
+  wiz.data.date = d.toISOString();
+}
+
+/** Buy-in-Paare fürs Turnier: die gängigen plus die schon gespielten. */
+function mttPairs() {
+  const seen = db.sessions.filter((s) => s.type === 'mtt' && num(s.buyin))
+    .map((s) => [num(s.buyin), num(s.fee)]);
+  const all = [[10, 2], [20, 5], [30, 5], [50, 5], ...seen];
+  const key = (p) => p[0] + '+' + p[1];
+  return [...new Map(all.map((p) => [key(p), p])).values()].sort((a, b) => a[0] + a[1] - b[0] - b[1]).slice(0, 8);
+}
+
+/** Häufigster Wert eines Felds in den letzten Sessions einer Art, damit
+    vorausgewählt ist, was Du meistens spielst. */
+function topValue(type, key) {
+  const cnt = new Map();
+  db.sessions.filter((s) => s.type === type && s[key]).slice(-30)
+    .forEach((s) => cnt.set(s[key], (cnt.get(s[key]) || 0) + 1));
+  let best = '', n = 0;
+  cnt.forEach((v, k) => { if (v > n) { best = k; n = v; } });
+  return best;
+}
+
+/** Blinds zur Auswahl: was Du schon gespielt hast, aufgefüllt mit den
+    gängigen in der Nähe. Die ganze Liste wäre eine Seite voller Kacheln. */
+function stakeChoices(cur) {
+  const used = [...new Set([...db.sessions.filter((s) => s.type === 'cash').map((s) => s.stakes),
+    ...db.stakesList, db.defaults.stakes, cur].filter(Boolean))];
+  const ref = bbFromStakes(cur || used[0] || '0,10/0,25') || 0.25;
+  const near = [...STAKES_PRESETS].filter((x) => !used.includes(x))
+    .sort((a, b) => Math.abs(Math.log(bbFromStakes(a) / ref)) - Math.abs(Math.log(bbFromStakes(b) / ref)));
+  return [...used, ...near].slice(0, Math.max(5, used.length)).sort((a, b) => bbFromStakes(a) - bbFromStakes(b));
+}
+
+/** Vorgaben fürs Cash-Buy-in: Standard aus den Einstellungen und Big Blinds. */
+function buyinPresets(bb) {
+  const def = num(db.defaults.buyin) || 20;
+  const list = bb ? [50 * bb, 100 * bb, 150 * bb, 200 * bb] : [def / 2, def, def * 2, def * 5];
+  return [...new Set(list.map((v) => Math.round(v * 100) / 100))].filter((v) => v > 0)
+    .sort((a, b) => a - b).slice(0, 4)
+    .map((v) => [v, bb ? nf0.format(v / bb) + ' BB' : '']);
+}
+
+/** Farbzeichen je Art, wie im Entwurf vor Titel und Vorlagen. */
+const TYPE_MARK = { cash: '♠', mtt: '♣', casino: '♦' };
+
+/** Eine Vorlage als Karte: Zeichen, Name, Ort, Eckdaten, runder Start-Knopf. */
+function tplCard(t, i) {
+  const d = t.data;
+  const sub = t.type === 'cash' ? [d.location, d.stakes]
+    : t.type === 'mtt' ? [d.location, 'Turnier'] : [d.game, 'nachtragen'];
+  return `<button type="button" class="tpl-row${i === 0 ? ' first' : ''}" data-tpl="${t.id}">
+      <span class="tpl-ic t-${t.type}" aria-hidden="true">${TYPE_MARK[t.type]}</span>
+      <span class="tpl-tx"><b>${esc(t.name)}</b><small>${esc(sub.filter(Boolean).join(' · ') || TYPES[t.type].label)}</small>
+        <span class="tpl-meta">${tplMeta(t).map((m) => `<i>${esc(m)}</i>`).join('')}</span></span>
+      <span class="tpl-go" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span></button>`;
+}
+
+/** Frühere Session zum Übernehmen: Tag groß, darunter Wochentag. */
+function pastRow(s) {
+  const d = new Date(s.date);
+  const sub = s.type === 'cash' ? [s.location, s.stakes, s.buyin ? money(num(s.buyin)) : '']
+    : s.type === 'mtt' ? [s.location, money(num(s.buyin)) + ' + ' + money(num(s.fee))] : [s.location, s.game];
+  return `<button type="button" class="past-row" data-copy="${s.id}">
+      <span class="past-d num"><b>${d.getDate()}</b><small>${WD_SHORT[d.getDay()]}</small></span>
+      <span class="past-tx"><b>${esc(TYPES[s.type].label)}</b><small>${esc(sub.filter(Boolean).join(', '))}</small></span>
+      <span class="past-go">Übernehmen</span></button>`;
+}
+
+/** Wie oft ein Wert in den Sessions einer Art vorkommt (für „12×"). */
+function useCounts(type, key) {
+  const c = {};
+  db.sessions.forEach((s) => { if (s.type === type && s[key]) c[s[key]] = (c[s[key]] || 0) + 1; });
+  return c;
+}
+
 const WIZ_PAGES = {
-  type: {
-    title: () => 'Neue Session',
-    q: () => 'Was spielst Du?',
+  start: {
+    head: () => (wiz.pastPick ? 'Nachtragen' : 'Neue Session'),
     choice: true,
-    html: () => `<div class="typepick wiz-typepick" id="wizPick">${TYPE_KEYS.map((k) =>
-      `<button type="button" data-val="${k}"${k === wiz.type ? ' class="on"' : ''}>
-         <span class="em">${TYPES[k].em}</span>${TYPES[k].label}</button>`).join('')}</div>`,
-    wire: () => wizChoice((v) => {
-      // Die Felder unterscheiden sich je Art — beim Umschalten fängt der
-      // Assistent deshalb von vorn an, statt halbe Antworten mitzuschleppen.
-      if (v !== wiz.type) { wiz.type = v; wiz.data = {}; wizPhoto = null; }
-    }),
-    sum: () => [['Art', TYPES[wiz.type].label]],
-  },
-
-  mode: {
-    title: () => TYPES[wiz.type].label,
-    q: () => 'Wie möchtest Du sie erfassen?',
-    choice: true,
-    html: () => `<div class="typepick wiz-typepick" id="wizPick">
-      <button type="button" data-val="live"${wiz.live ? ' class="on"' : ''}>
-        <span class="em">⏱</span><span class="wiz-opt"><b>Live mitlaufen lassen</b>
-        <small>Die Uhr läuft mit, Nachkäufe trägst Du unterwegs ein</small></span></button>
-      <button type="button" data-val="past"${wiz.live ? '' : ' class="on"'}>
-        <span class="em">✎</span><span class="wiz-opt"><b>Nachträglich eintragen</b>
-        <small>Die Session ist vorbei — Ergebnis steht fest</small></span></button>
-    </div>`,
-    wire: () => wizChoice((v) => { wiz.live = v === 'live'; }),
-    sum: () => [['Erfassung', wiz.live ? 'Live · Uhr läuft mit' : 'Nachträglich']],
-  },
-
-  stakes: {
-    title: () => 'Blinds',
-    q: () => 'Welche Blinds?',
-    html: () => chipPick('f_stakes', knownStakes(),
-      wiz.data.stakes != null ? wiz.data.stakes : db.defaults.stakes, 'Andere Blinds'),
-    wire: () => wireChip('f_stakes', wizNext),
-    read: () => {
-      wiz.data.stakes = readChip('f_stakes');
-      rememberStakes(wiz.data.stakes);
-      wiz.data.bb = bbFromStakes(wiz.data.stakes);
+    html: () => {
+      const tpls = tplsSorted();
+      const past = !!wiz.pastPick;
+      // Live: Cash und Turnier mit Uhr, Casino wird immer nachgetragen.
+      const tiles = past ? TYPE_KEYS.map((k) => [k + ':past', k])
+        : [['cash:live', 'cash'], ['mtt:live', 'mtt'], ['casino:past', 'casino']];
+      const prev = past ? pastChoices() : [];
+      return `${tpls.length && !past ? `${wzSec('Vorlagen, ein Tipp startet die Uhr')}
+        <div class="tpl-list" id="wzTpl">${tpls.slice(0, 6).map(tplCard).join('')}</div>
+        <button type="button" class="wz-dash" id="wzTplManage">Vorlagen verwalten</button>` : ''}
+        ${prev.length ? `${wzSec('Wie eine frühere Session')}
+          <div class="past-list" id="wzPast">${prev.map(pastRow).join('')}</div>` : ''}
+        ${wzSec(past ? (prev.length ? 'Oder neu' : 'Was hast Du gespielt?') : tpls.length ? 'Ohne Vorlage' : 'Was spielst Du?')}
+        <div class="typepick" id="wzType">${tiles.map(([v, k]) =>
+          `<button type="button" data-val="${v}"><span class="tp-em t-${k}" aria-hidden="true">${TYPE_MARK[k]}</span>${esc(TYPES[k].label)}</button>`).join('')}</div>
+        <button type="button" class="wz-ghost" id="wzPastToggle">${past ? 'Doch live starten' : 'Vergangene Session nachtragen'}</button>`;
     },
-    sum: () => [['Blinds', wiz.data.stakes]],
-  },
-
-  location: {
-    title: () => 'Ort',
-    q: () => (wiz.live ? 'Wo spielst Du?' : 'Wo hast Du gespielt?'),
-    html: () => chipPick('f_location', knownLocations(wiz.type),
-      wiz.data.location != null ? wiz.data.location : (db.defaults.location[wiz.type] || ''), 'Neuer Ort'),
-    wire: () => wireChip('f_location', wizNext),
-    read: () => {
-      wiz.data.location = readChip('f_location');
-      rememberLocation(wiz.type, wiz.data.location);
+    wire: () => {
+      const tp = $('#wzTpl');
+      if (tp) tp.onclick = (e) => { const b = e.target.closest('[data-tpl]'); if (b) startTemplate(b.dataset.tpl); };
+      const mg = $('#wzTplManage'); if (mg) mg.onclick = openTemplates;
+      $('#wzPastToggle').onclick = () => { wiz.pastPick = !wiz.pastPick; openWizPage(); };
+      const pl = $('#wzPast');
+      if (pl) pl.onclick = (e) => { const b = e.target.closest('[data-copy]'); if (b) copyPast(b.dataset.copy); };
+      $('#wzType').onclick = (e) => {
+        const b = e.target.closest('[data-val]'); if (!b) return;
+        const [t, m] = b.dataset.val.split(':');
+        // Die Felder unterscheiden sich je Art: beim Umschalten von vorn.
+        if (t !== wiz.type || wiz.skip) { wiz.data = {}; wizPhoto = null; }
+        wiz.skip = null;
+        wiz.type = t; wiz.live = m === 'live'; wiz.picked = true;
+        // Vorlagen entstehen vor allem aus Live-Sessions; beim Nachtragen
+        // bleibt der Schalter aus, bis Du ihn selbst umlegst.
+        wiz.saveTpl = wiz.live;
+        wiz.ret = false; wiz.idx = 1;
+        openWizPage();
+      };
     },
-    sum: () => [['Ort', wiz.data.location]],
+    sum: () => [['Art', TYPES[wiz.type].label + (wiz.live && wiz.type !== 'casino' ? ', live' : '')]],
   },
 
-  seats: {
-    title: () => 'Tisch',
-    q: () => 'Wie viele Spieler sitzen am Tisch?',
-    html: () => chipPick('f_players', ['2', '4', '5', '6', '7', '8', '9', '10'],
-      wiz.data.players ? String(wiz.data.players) : '', 'Andere Anzahl'),
-    wire: () => wireChip('f_players', wizNext),
-    read: () => { wiz.data.players = num(readChip('f_players')); },
-    sum: () => [['Spieler am Tisch', wiz.data.players || '']],
+  setup: {
+    head: () => [TYPE_MARK[wiz.type], TYPES[wiz.type].label],
+    html: () => {
+      const d = wiz.data, t = wiz.type;
+      const loc = chipPick('f_location', knownLocations(t),
+        d.location != null ? d.location : (db.defaults.location[t] || topValue(t, 'location')), 'Neuer Ort',
+        useCounts(t, 'location'));
+      if (t === 'cash') {
+        const st = d.stakes != null ? d.stakes : (db.defaults.stakes || topValue('cash', 'stakes'));
+        return `${wzSec('Blinds')}${chipPick('f_stakes', stakeChoices(st), st, 'Andere Blinds')}
+          ${wzSec('Ort')}${loc}
+          ${wzSec('Spieler am Tisch')}
+          ${segPick('f_players', ['2', '3', '4', '5', '6', '7', '8', '9', '10'].map((v) => [v, v]), String(d.players || 6))}`;
+      }
+      if (t === 'mtt') {
+        const pairs = mttPairs();
+        const cur = (num(d.buyin) || 30) + '+' + (d.fee != null ? num(d.fee) : 5);
+        return `${wzSec('Ort')}${loc}
+          ${wzSec('Buy-in + Gebühr')}
+          <div class="wz-seg amt-pre" id="f_pair">${pairs.map(([b, f]) =>
+            `<button type="button" data-val="${b}+${f}"${b + '+' + f === cur ? ' class="on"' : ''}>
+               <b>${nfa.format(b)} + ${nfa.format(f)}</b><small>${esc(money(b + f))}</small></button>`).join('')}</div>
+          <div class="wz-lines" id="f_bump">
+            <div class="wz-line"><span class="wz-line-l">Buy-in</span>
+              <button type="button" class="ln-btn" data-bump="buyin:-5">−5</button>
+              <button type="button" class="ln-btn" data-bump="buyin:-1">−1</button>
+              <b class="ln-v" id="f_buyin_show"></b>
+              <button type="button" class="ln-btn" data-bump="buyin:1">+1</button>
+              <button type="button" class="ln-btn" data-bump="buyin:5">+5</button></div>
+            <div class="wz-line"><span class="wz-line-l">Gebühr</span>
+              <button type="button" class="ln-btn" data-bump="fee:-1">−1</button>
+              <b class="ln-v" id="f_fee_show"></b>
+              <button type="button" class="ln-btn" data-bump="fee:1">+1</button></div>
+          </div>
+          <input id="f_buyin" class="hidden" value="${esc(commaNum(num(d.buyin) || 30))}">
+          <input id="f_fee" class="hidden" value="${esc(commaNum(d.fee != null ? num(d.fee) : 5))}">
+          ${wiz.live ? `${wzSec('Startstack')}${chipPick('f_startStack', ['5.000', '10.000', '20.000', '30.000', '50.000'],
+            d.startStack ? nf0.format(d.startStack) : '20.000', 'Anderer')}` : ''}
+          ${wzSec(wiz.live ? 'Spieler' : 'Feldgröße')}
+          ${countPick('f_field', d.fieldSize || d.players || 12, { min: 2, max: 9999, chips: [6, 8, 9, 10, 12, 16, 18, 20], seg: true })}`;
+      }
+      return `${wzSec('Spiel')}${chipPick('f_game', knownGames().length ? knownGames() : ['Roulette', 'Blackjack', 'Automaten'],
+          d.game || '', 'Anderes', useCounts('casino', 'game'))}
+        ${wzSec('Ort')}${loc}
+        ${whenHTML()}`;
+    },
+    wire: () => {
+      wireChip('f_location', null); wireChip('f_stakes', null); wireChip('f_game', null); wireChip('f_startStack', null);
+      wireSeg('f_players');
+      if (wiz.type === 'mtt') {
+        const show = () => {
+          $('#f_buyin_show').textContent = money(num($('#f_buyin').value));
+          $('#f_fee_show').textContent = money(num($('#f_fee').value));
+        };
+        wireSeg('f_pair', (v) => {
+          const [b, f] = v.split('+');
+          $('#f_buyin').value = commaNum(num(b)); $('#f_fee').value = commaNum(num(f)); show();
+        });
+        $('#f_bump').onclick = (e) => {
+          const b = e.target.closest('[data-bump]'); if (!b) return;
+          const [k, d] = b.dataset.bump.split(':');
+          const inp = $('#f_' + k);
+          inp.value = commaNum(Math.max(0, num(inp.value) + num(d)));
+          $$('#f_pair button').forEach((x) => x.classList.remove('on'));
+          show();
+        };
+        show();
+        wireCount('f_field');
+      }
+      if (wiz.type === 'casino') wireWhen();
+    },
+    read: () => {
+      const d = wiz.data;
+      if ($('#f_location_box')) { d.location = readChip('f_location'); rememberLocation(wiz.type, d.location); }
+      if (wiz.type === 'cash') {
+        d.stakes = readChip('f_stakes'); rememberStakes(d.stakes); d.bb = bbFromStakes(d.stakes);
+        d.players = intNum(segVal('f_players')) || d.players || 6;
+      } else if (wiz.type === 'mtt') {
+        d.buyin = num($('#f_buyin').value); d.fee = num($('#f_fee').value);
+        if ($('#f_startStack_box')) d.startStack = intNum(readChip('f_startStack'));
+        const f = intNum($('#f_field').value);
+        d.players = f; d.fieldSize = f;
+        if (!d.entries) d.entries = 1;
+      } else {
+        d.game = readChip('f_game');
+        readWhen();
+      }
+    },
+    sum: () => {
+      const d = wiz.data;
+      if (wiz.type === 'cash') return [['Blinds', d.stakes], ['Ort', d.location], ['Spieler am Tisch', d.players || '']];
+      if (wiz.type === 'mtt') return [['Ort', d.location], ['Buy-in + Gebühr', money(num(d.buyin)) + ' + ' + money(num(d.fee))],
+        ...(wiz.live ? [['Startstack', d.startStack ? nf0.format(d.startStack) : '']] : []),
+        [wiz.live ? 'Spieler' : 'Feldgröße', d.fieldSize || '']];
+      return [['Spiel', d.game], ['Ort', d.location], ['Wann', d.date ? fmtDate(d.date) : ''],
+        ['Dauer', d.durationMin ? fmtDur(d.durationMin) : '']];
+    },
   },
 
   buyin: {
-    title: () => 'Buy-in',
-    q: () => (wiz.type === 'cash'
-      ? (wiz.live ? 'Wie viel legst Du auf den Tisch?' : 'Wie viel hast Du insgesamt eingesetzt?')
-      : 'Was kostet der Antritt?'),
-    focus: true,
-    html: () => (wiz.type === 'cash'
-      ? `<label>Buy-in gesamt (€)<input id="f_buyin" type="number" inputmode="decimal" step="any"
-           placeholder="200" value="${esc(wiz.data.buyin == null ? '' : wiz.data.buyin)}"></label>
-         <div class="hint" style="margin-top:8px">Nachkäufe kommen später dazu — ${wiz.live
-           ? 'während der Session über „＋ Nachkauf".'
-           : 'trag hier alles ein, was Du insgesamt auf den Tisch gelegt hast.'}</div>`
-      : `<div class="form-grid two">
-           <label>Buy-in (€)<input id="f_buyin" type="number" inputmode="decimal" step="any"
-             placeholder="100" value="${esc(wiz.data.buyin == null ? '' : wiz.data.buyin)}"></label>
-           <label>Gebühr (€)<input id="f_fee" type="number" inputmode="decimal" step="any"
-             placeholder="10" value="${esc(wiz.data.fee == null ? '' : wiz.data.fee)}"></label>
-           ${wiz.live ? '' : `<label>Entries<input id="f_entries" type="number" inputmode="numeric"
-             placeholder="1" value="${esc(wiz.data.entries == null ? '' : wiz.data.entries)}"></label>`}
-         </div>
-         <div class="hint" style="margin-top:8px">${wiz.live
-           ? 'Re-entries und Add-ons trägst Du während des Turniers nach.'
-           : 'Entries = 1 + Re-entries. Buy-in und Gebühr zählen je Entry.'}</div>`),
-    read: () => {
-      wiz.data.buyin = wizNum('f_buyin');
-      if (wiz.type === 'mtt') {
-        wiz.data.fee = wizNum('f_fee');
-        if ($('#f_entries')) wiz.data.entries = Math.max(1, wizNum('f_entries') || 1);
-        else if (!wiz.data.entries) wiz.data.entries = 1;
-      }
+    head: () => 'Buy-in',
+    html: () => {
+      const bb = num(wiz.data.bb);
+      const v = wiz.data.buyin != null && wiz.data.buyin !== '' ? num(wiz.data.buyin) : (num(db.defaults.buyin) || 20);
+      return amtPick('f_buyin', v, { presets: buyinPresets(bb), steps: amtSteps(v), chips: amtChips(v) }) +
+        (wiz.live ? '' : wzNote('Alles, was Du auf den Tisch gelegt hast, Nachkäufe eingeschlossen.'));
     },
-    sum: () => (wiz.type === 'cash'
-      ? [['Buy-in', money(num(wiz.data.buyin))]]
-      : [['Buy-in + Gebühr', money(num(wiz.data.buyin) + num(wiz.data.fee))],
-         ['Entries', wiz.data.entries || 1]]),
+    wire: () => {
+      const bb = num(wiz.data.bb), def = num(db.defaults.buyin) || 20;
+      wireAmt('f_buyin', (v) => [bb && v ? nf0.format(v / bb) + ' BB bei ' + wiz.data.stakes : '',
+        v === def ? 'Standard' : ''].filter(Boolean).join(' · '));
+    },
+    read: () => { wiz.data.buyin = amtValue('f_buyin'); },
+    next: () => 'Weiter mit ' + money(amtValue('f_buyin') || num(wiz.data.buyin) || num(db.defaults.buyin) || 20),
+    sum: () => [['Buy-in', money(num(wiz.data.buyin)) +
+      (num(wiz.data.bb) && num(wiz.data.buyin) ? ' · ' + nf0.format(num(wiz.data.buyin) / num(wiz.data.bb)) + ' BB' : '')]],
   },
 
   cashout: {
-    title: () => 'Cash-out',
-    q: () => 'Mit wie viel bist Du aufgestanden?',
-    focus: true,
-    html: () => `<label>Cash-out (€)<input id="f_cashout" type="number" inputmode="decimal" step="any"
-        placeholder="340" value="${esc(wiz.data.cashout == null ? '' : wiz.data.cashout)}"></label>
-      <div class="hint" style="margin-top:8px">Der komplette Betrag, den Du vom Tisch mitgenommen hast.</div>`,
-    read: () => { wiz.data.cashout = wizNum('f_cashout'); },
+    head: () => (wiz.mode === 'finish' ? 'Session beenden' : 'Cash-out'),
+    html: () => {
+      const d = wiz.data, bi = num(d.buyin);
+      const st = d.stack != null && d.stack !== '' ? num(d.stack) : null;
+      const def = d.cashout != null && d.cashout !== '' ? num(d.cashout) : (st != null ? st : bi);
+      const pre = st != null && st !== bi && st > 0
+        ? [[st, 'letzter Stack'], [bi, 'Einsatz zurück'], [0, 'alles weg']]
+        : [[0, 'alles weg'], [bi, 'Einsatz zurück'], [bi * 2, 'verdoppelt']];
+      return amtPick('f_cashout', def, { presets: pre, pad: true });
+    },
+    wire: () => wireAmt('f_cashout', (v) => {
+      const p = v - num(wiz.data.buyin);
+      return 'Ergebnis ' + signed(p) + (wiz.mode === 'finish' && wiz.data.durationMin ? ', ' + fmtDur(wiz.data.durationMin) : '');
+    }),
+    read: () => { wiz.data.cashout = amtValue('f_cashout'); },
     sum: () => [['Cash-out', money(num(wiz.data.cashout))]],
   },
 
-  game: {
-    title: () => 'Spiel',
-    q: () => 'Was hast Du gespielt?',
-    html: () => chipPick('f_game', knownGames(), wiz.data.game || '', 'Anderes Spiel'),
-    wire: () => wireChip('f_game', wizNext),
-    read: () => { wiz.data.game = readChip('f_game'); },
-    sum: () => [['Spiel', wiz.data.game]],
-  },
-
   result: {
-    title: () => 'Ergebnis',
-    q: () => (wiz.type === 'mtt' ? 'Wie ist es ausgegangen?' : 'Was ist unterm Strich geblieben?'),
-    focus: true,
-    html: () => (wiz.type === 'mtt'
-      ? `<div class="form-grid two">
-           <label>Platzierung<input id="f_place" type="number" inputmode="numeric"
-             placeholder="7" value="${esc(wiz.data.place == null ? '' : wiz.data.place)}"></label>
-           <label>Feldgröße<input id="f_fieldSize" type="number" inputmode="numeric"
-             placeholder="120" value="${esc(wiz.data.fieldSize == null ? '' : wiz.data.fieldSize)}"></label>
-         </div>
-         <label style="margin-top:12px">Preisgeld (€)<input id="f_prize" type="number" inputmode="decimal" step="any"
-           placeholder="0" value="${esc(wiz.data.prize == null ? '' : wiz.data.prize)}"></label>
-         <div class="hint" style="margin-top:8px">Ohne Geld ausgeschieden? Preisgeld einfach leer lassen.</div>`
-      : `<label>Ergebnis (€)<input id="f_result" type="number" inputmode="decimal" step="any"
-           placeholder="−20" value="${esc(wiz.data.result == null ? '' : wiz.data.result)}"></label>
-         <div class="hint" style="margin-top:8px">Gewinn positiv, Verlust negativ — z.B. <b>−20</b> für 20 € Verlust.</div>`),
+    head: () => (wiz.type === 'mtt' && wiz.mode === 'finish' ? 'Turnier beendet' : wiz.type === 'casino' ? 'Ergebnis' : 'Ergebnis'),
+    html: () => {
+      const d = wiz.data;
+      if (wiz.type === 'mtt') {
+        const inv = invested(Object.assign({ type: 'mtt' }, d));
+        const place = intNum(d.place || d.playersLeft) || 1;
+        const itm = num(d.prize) > 0;
+        return `<div class="amt plc">
+            <div class="amt-v num"><span id="f_place_show">${place}</span>.${d.fieldSize ? `<small> von ${esc(String(d.fieldSize))}</small>` : ''}</div>
+            <div class="amt-subw"><span class="amt-sub">Platz${wiz.mode === 'finish' && d.playersLeft ? ', vorbelegt aus „Spieler übrig“' : ''}</span></div>
+          </div>
+          <div class="amt-step plc-step num" id="f_plcStep">
+            <button type="button" class="m" data-add="-10">−10</button><button type="button" class="m" data-add="-1">−1</button>
+            <button type="button" class="p" data-add="1">+1</button><button type="button" class="p" data-add="10">+10</button></div>
+          <div class="wz-seg flow" id="f_plcPick"><button type="button" data-val="1">Sieg</button>
+            <button type="button" data-val="2">2.</button><button type="button" data-val="3">3.</button></div>
+          <input id="f_place" class="hidden" value="${place}">
+          ${wzSec('Preisgeld')}
+          ${segPick('f_itm', [['0', 'Kein Geld'], ['1', 'Im Geld']], itm ? '1' : '0')}
+          <div id="f_prizeBox"${itm ? '' : ' class="hidden"'}>${amtPick('f_prize', num(d.prize), {
+            presets: [[inv * 2, '2×'], [inv * 4, '4×'], [inv * 8, '8×']], pad: true })}</div>
+          ${wiz.mode === 'finish' ? '' : `${wzSec('Entries')}${countPick('f_entries', d.entries || 1, { min: 1, max: 20, chips: [1, 2, 3] })}`}
+          <div class="when-sum"><span class="lbl">Ergebnis</span> <b class="num" id="f_mttRes"></b></div>`;
+      }
+      const r = d.result;
+      const neg = r != null && r !== '' && num(r) < 0;
+      return `<div class="wz-gv" id="f_sign">
+          <button type="button" class="won${neg ? '' : ' on'}" data-val="1">Gewonnen</button>
+          <button type="button" class="lost${neg ? ' on' : ''}" data-val="-1">Verloren</button>
+        </div>
+        ${amtPick('f_result', Math.abs(num(r)), { presets: [[20, ''], [50, ''], [100, '']], pad: true })}`;
+    },
+    wire: () => {
+      if (wiz.type === 'mtt') {
+        const inp = $('#f_place'), field = intNum(wiz.data.fieldSize) || 9999;
+        const res = () => {
+          const e = $('#f_entries') ? { entries: intNum($('#f_entries').value) || 1 } : {};
+          const prize = segVal('f_itm') === '1' ? amtValue('f_prize') : 0;
+          const p = prize - invested(Object.assign({ type: 'mtt' }, wiz.data, e));
+          const el = $('#f_mttRes'); el.textContent = signed(p); el.className = 'num ' + cls(p);
+        };
+        const setPlace = (v) => {
+          v = Math.min(field, Math.max(1, v));
+          inp.value = String(v); $('#f_place_show').textContent = v;
+          $$('#f_plcPick button').forEach((b) => b.classList.toggle('on', intNum(b.dataset.val) === v));
+        };
+        $('#f_plcStep').onclick = (e) => { const b = e.target.closest('[data-add]'); if (b) setPlace(intNum(inp.value) + Number(b.dataset.add)); };
+        $('#f_plcPick').onclick = (e) => { const b = e.target.closest('[data-val]'); if (b) setPlace(intNum(b.dataset.val)); };
+        setPlace(intNum(inp.value));
+        wireSeg('f_itm', (v) => { $('#f_prizeBox').classList.toggle('hidden', v !== '1'); res(); });
+        wireAmt('f_prize', null, res);
+        wireCount('f_entries', null, res);
+        res();
+        return;
+      }
+      const showSign = () => {
+        const neg = segVal('f_sign') === '-1';
+        $('#f_result_amt').dataset.neg = neg ? '1' : '0';
+        $('#f_result_show').classList.toggle('down', neg);
+        $('#f_result_show').classList.toggle('up', !neg);
+        amtRefresh('f_result');
+      };
+      wireSeg('f_sign', showSign);
+      wireAmt('f_result', (v) => (segVal('f_sign') === '-1' ? 'Verlust ' : 'Gewinn ') + money(v));
+      showSign();
+    },
     read: () => {
       if (wiz.type === 'mtt') {
-        wiz.data.place = wizNum('f_place');
-        wiz.data.fieldSize = wizNum('f_fieldSize');
-        wiz.data.prize = wizNum('f_prize');
+        wiz.data.place = intNum($('#f_place').value);
+        wiz.data.prize = segVal('f_itm') === '1' ? amtValue('f_prize') : 0;
+        if ($('#f_entries')) wiz.data.entries = intNum($('#f_entries').value) || 1;
       } else {
-        wiz.data.result = wizNum('f_result');
+        wiz.data.result = Number(segVal('f_sign') || 1) * amtValue('f_result');
       }
     },
     sum: () => (wiz.type === 'mtt'
-      ? [['Platzierung', wiz.data.place ? wiz.data.place + (wiz.data.fieldSize ? ' von ' + wiz.data.fieldSize : '') : ''],
-         ['Preisgeld', money(num(wiz.data.prize))]]
+      ? [['Platzierung', wiz.data.place ? wiz.data.place + '.' + (wiz.data.fieldSize ? ' von ' + wiz.data.fieldSize : '') : ''],
+         ['Preisgeld', money(num(wiz.data.prize))],
+         ...(wiz.mode === 'finish' ? [] : [['Entries', wiz.data.entries || 1]])]
       : [['Ergebnis', signed(num(wiz.data.result))]]),
   },
 
   when: {
-    title: () => 'Wann',
-    q: () => 'Wann war das, und wie lange?',
-    html: () => {
-      const d = wiz.data.date ? new Date(wiz.data.date) : new Date();
-      const dm = num(wiz.data.durationMin);
-      return `<label>Datum &amp; Uhrzeit<input id="f_date" type="datetime-local" value="${localISO(d)}"></label>
-        <div class="form-grid two" style="margin-top:12px">
-          <label>Dauer — Stunden<input id="f_h" type="number" inputmode="numeric" placeholder="0"
-            value="${dm ? Math.floor(dm / 60) : ''}"></label>
-          <label>Minuten<input id="f_m" type="number" inputmode="numeric" placeholder="0"
-            value="${dm ? dm % 60 : ''}"></label>
-        </div>`;
-    },
-    read: () => {
-      wiz.data.date = new Date($('#f_date').value || Date.now()).toISOString();
-      wiz.data.durationMin = wizNum('f_h') * 60 + wizNum('f_m');
-    },
+    head: () => 'Wann',
+    html: () => whenHTML(),
+    wire: () => wireWhen(),
+    read: () => readWhen(),
     sum: () => [['Wann', wiz.data.date ? fmtDate(wiz.data.date) : ''],
                 ['Dauer', wiz.data.durationMin ? fmtDur(wiz.data.durationMin) : '']],
   },
 
+  table: {
+    head: () => 'Tisch',
+    html: () => `<div id="wzTable">${tableHTML()}</div>`,
+    wire: () => wireTable(),
+    next: () => (Object.keys(wiz.data.seatMap || {}).length ? 'Weiter' : 'Überspringen'),
+    sum: () => {
+      const m = Object.values(wiz.data.seatMap || {});
+      let names = m.map((s) => (s.pid && playerById(s.pid) ? playerById(s.pid).name : s.style ? styleLabel(s.style) : ''))
+        .filter(Boolean);
+      if (!m.length) names = (wiz.data.playerIds || []).map(playerById).filter(Boolean).map((p) => p.name);
+      return [['Tisch', names.join(', ')]];
+    },
+  },
+
   opponents: {
-    title: () => 'Gegner',
-    q: () => 'Wer sitzt mit am Tisch?',
-    html: () => playersHTML(wiz.data.playerIds) +
-      '<div class="hint" style="margin-top:10px">Antippen zum Auswählen — kannst Du später jederzeit ergänzen.</div>',
+    head: () => 'Gegner',
+    html: () => `<div class="wz-opp">${playersHTML(wiz.data.playerIds)}</div>` +
+      wzNote('Antippen zum Auswählen. Du kannst später jederzeit ergänzen.'),
     wire: () => wireOpponentPicker(),
     read: () => { wiz.data.playerIds = $$('#f_opp .tag.on').map((b) => b.dataset.pid); },
+    next: () => 'Weiter',
     sum: () => [['Gegner', (wiz.data.playerIds || []).map(playerById).filter(Boolean)
       .map((p) => p.name).join(', ')]],
   },
 
   extras: {
-    title: () => 'Notizen',
-    q: () => 'Noch etwas festhalten?',
-    html: () => `${tagsHTML(wiz.data.tags)}
-      <label style="margin-top:14px">Notizen<textarea id="f_notes"
-        placeholder="Wie lief die Session?">${esc(wiz.data.notes || '')}</textarea></label>
-      <div class="divider"></div>
-      ${photoField(wiz.data.photo)}`,
+    head: () => 'Wie lief es?',
+    html: () => {
+      const sel = wiz.data.tags || [];
+      return `<div id="f_tags">${noteGroups().map(([g, list], i) => `${wzSec(g)}
+          <div class="tagbox" id="f_tg${i}">${list.map((t) =>
+            `<button type="button" class="tag${sel.includes(t) ? ' on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>`).join('')}</div>
+        <div class="np"><span class="lbl">Notiz</span><span id="f_np"></span></div>
+        <textarea id="f_notes" class="wz-free${wiz.data.notes ? '' : ' hidden'}" placeholder="Eigener Text">${esc(wiz.data.notes || '')}</textarea>
+        ${photoField(wiz.data.photo)}`;
+    },
     wire: () => {
       wirePhotoField(wiz.data.photo);
+      const upd = () => {
+        const tags = $$('#f_tags .tag.on').map((b) => b.dataset.tag);
+        $('#f_np').textContent = noteText(tags, $('#f_notes').value) || 'Noch nichts gewählt.';
+      };
       $('#f_tags').onclick = (e) => {
         const b = e.target.closest('[data-tag]'); if (!b) return;
-        b.classList.toggle('on');
+        b.classList.toggle('on'); upd();
       };
+      $('#f_notes').oninput = upd;
+      if ($('#f_notes').classList.contains('hidden')) {
+        footExtra('<button type="button" class="foot-link" id="f_freeBtn">Freitext tippen</button>');
+        $('#f_freeBtn').onclick = () => {
+          footExtra('');
+          const t = $('#f_notes'); t.classList.remove('hidden'); t.focus();
+        };
+      }
+      upd();
     },
     read: () => { wiz.data = readDetailFields(wiz.data); },
-    sum: () => [['Tags', (wiz.data.tags || []).join(', ')],
-                ['Notizen', wiz.data.notes],
+    sum: () => [['Notiz', noteText(wiz.data.tags, wiz.data.notes)],
                 ['Foto', wiz.data.photo ? 'angehängt' : '']],
   },
 
-  summary: {
-    title: () => 'Überprüfen',
-    q: () => (wiz.live ? 'Passt alles? Dann läuft die Uhr los.' : 'Passt alles?'),
-    html: () => `<div class="wiz-sum" id="wizSum">${wizSummaryRows().map((r) =>
-        `<button type="button" class="wiz-sum-row" data-step="${r.step}">
-           <span class="k">${esc(r.label)}</span>
-           <span class="v${r.val ? '' : ' unset'}">${esc(r.val || '—')}</span>
-           <span class="ed">✎</span></button>`).join('')}</div>
-      <div class="hint" style="margin-top:12px">${wiz.live
-        ? 'Zeile antippen, um sie zu ändern. Während die Session läuft, kommst Du über „✎ Details bearbeiten" jederzeit wieder dran.'
-        : 'Zeile antippen, um sie zu ändern.'}</div>`,
+  ready: {
+    head: () => 'Bereit?',
+    big: true,
+    html: () => `<div class="wz-bill sum" id="wizSum">${billRows(wizSummaryRows().filter((r) => r.step !== 'start'))}</div>
+      ${wzSec('Start')}
+      ${segPick('f_ago', [['0', 'Jetzt'], ['15', 'vor 15 Min'], ['30', 'vor 30 Min'], ['60', 'vor 1 Std']], wiz.startAgo || 0)}
+      <div class="wz-box">
+        <div class="wz-box-h">${BELL}Stack abfragen${wiz.type === 'mtt' ? '<small>in Chips</small>' : ''}</div>
+        ${segPick('f_every', [['0', 'Aus'], ['30', 'alle 30 Min'], ['60', 'stündlich']], wiz.stackEvery)}
+      </div>
+      ${wiz.tpl ? '' : `<button type="button" class="wz-switch${wiz.saveTpl ? ' on' : ''}" id="f_saveTpl" role="switch" aria-checked="${!!wiz.saveTpl}">
+        <span><b>Als Vorlage speichern</b><small>„${esc(tplName(wiz.type, wiz.data))}“</small></span><i aria-hidden="true"></i></button>`}`,
     wire: () => {
       $('#wizSum').onclick = (e) => {
         const b = e.target.closest('[data-step]'); if (!b) return;
         const i = wizSteps().indexOf(b.dataset.step);
-        if (i < 0) return;
-        wiz.ret = true;
-        wiz.idx = i;
-        openWizPage();
+        if (i < 1) return;
+        wiz.ret = true; wiz.idx = i; openWizPage();
+      };
+      wireSeg('f_ago', (v) => { wiz.startAgo = intNum(v); });
+      wireSeg('f_every', (v) => { wiz.stackEvery = intNum(v); });
+      const sw = $('#f_saveTpl');
+      if (sw) sw.onclick = () => {
+        wiz.saveTpl = !wiz.saveTpl;
+        sw.classList.toggle('on', wiz.saveTpl);
+        sw.setAttribute('aria-checked', String(wiz.saveTpl));
       };
     },
-    next: () => (wiz.live ? '▶︎ Starten' : 'Sichern'),
+    next: () => (wiz.type === 'mtt' ? 'Turnier starten' : 'Session starten'),
+    onNext: () => wizFinish(),
+  },
+
+  summary: {
+    head: () => ({ edit: 'Bearbeiten', live: 'Details' }[wiz.mode] || 'Prüfen'),
+    html: () => `<div class="wz-bill sum" id="wizSum">${billRows(wizSummaryRows())}
+        ${wizBillTotal()}
+      </div>
+      ${wzNote(wiz.mode === 'live' ? 'Zeile antippen, um sie zu ändern. Die Uhr läuft weiter.' : 'Zeile antippen, um sie zu ändern.')}
+      ${wiz.mode === 'new' && !wiz.tpl ? `<button type="button" class="wz-switch${wiz.saveTpl ? ' on' : ''}" id="f_saveTpl" role="switch" aria-checked="${!!wiz.saveTpl}">
+        <span><b>Als Vorlage speichern</b><small>„${esc(tplName(wiz.type, wiz.data))}“</small></span><i aria-hidden="true"></i></button>` : ''}`,
+    wire: () => {
+      $('#wizSum').onclick = (e) => {
+        const b = e.target.closest('[data-step]'); if (!b) return;
+        const i = wizSteps().indexOf(b.dataset.step);
+        if (i < 0 || (i === 0 && wiz.mode === 'new')) return;
+        wiz.ret = true; wiz.idx = i; openWizPage();
+      };
+      const sw = $('#f_saveTpl');
+      if (sw) sw.onclick = () => {
+        wiz.saveTpl = !wiz.saveTpl;
+        sw.classList.toggle('on', wiz.saveTpl);
+        sw.setAttribute('aria-checked', String(wiz.saveTpl));
+      };
+      if (wiz.mode === 'edit') wizDeleteLink();
+      if (wiz.mode === 'live') {
+        footExtra('<button type="button" class="foot-link danger" id="lvCancel">Session verwerfen</button>');
+        $('#lvCancel').onclick = discardLive;
+      }
+    },
+    next: () => ({ edit: 'Änderungen speichern', live: 'Übernehmen' }[wiz.mode] || 'Session speichern'),
     onNext: () => wizFinish(),
   },
 };
+
+/** „Session löschen" unter dem Hauptknopf beim Bearbeiten, mit Rückfrage. */
+function wizDeleteLink() {
+  footExtra('<button type="button" class="foot-link danger" id="btnDelete">Session löschen</button>');
+  $('#btnDelete').onclick = () => {
+    const ex = wiz.data;
+    askSheet('Session löschen',
+      `${TYPES[ex.type || wiz.type].label} vom ${fmtDate(ex.date)} über ${signed(profit(Object.assign({ type: wiz.type }, ex)))} wird entfernt.`,
+      'Löschen', () => {
+        db.sessions = db.sessions.filter((x) => x.id !== ex.id);
+        save(); closeSheet(); render(); toast('Session gelöscht');
+      }, () => openWizPage(), true);
+  };
+}
+
+/** Laufende Session verwerfen, mit Rückfrage. */
+function discardLive() {
+  askSheet('Session verwerfen', 'Die laufende Session wird nicht gespeichert. Die Uhr und alle Eingaben sind dann weg.',
+    'Verwerfen', () => { db.live = null; save(); closeSheet(); render(); wakeSync(); toast('Session verworfen'); },
+    openLive, true);
+}
+
+/** Neue Bausteine wandern in die Tag-Liste, damit der Statistik-Filter sie kennt. */
+function learnTags(tags) {
+  (tags || []).forEach((t) => { if (t && !db.tags.includes(t)) db.tags.push(t); });
+}
+
+/* ── Notiz-Bausteine ────────────────────────────────────────────
+   Jeder Baustein ist zugleich ein Tag (für den Statistik-Filter). Eigene
+   Tags aus den Einstellungen stehen unter „Eigene". */
+const NOTE_GROUPS = [
+  ['Ich', ['Gut gespielt', 'Müde', 'Tilt', 'Zu loose', 'Zu passiv']],
+  ['Tisch', ['Guter Tisch', 'Schwerer Tisch', 'Viel Action', 'Kurz besetzt']],
+  ['Momente', ['Big Pot', 'Bad Beat', 'Hero-Call', 'Bluff durch']],
+];
+function noteGroups() {
+  const known = new Set(NOTE_GROUPS.flatMap((g) => g[1]));
+  const own = db.tags.filter((t) => !known.has(t));
+  return own.length ? NOTE_GROUPS.concat([['Eigene', own]]) : NOTE_GROUPS;
+}
+/** Bausteine als Sätze, danach der eigene Text. */
+function noteText(tags, notes) {
+  const parts = (tags || []).map((t) => t + '.');
+  if (notes && notes.trim()) parts.push(notes.trim());
+  return parts.join(' ');
+}
+
+const BELL = '<svg viewBox="0 0 24 24" class="bell" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+
+function billRows(rows) {
+  return rows.map((r) => {
+    let v = `<span class="v${r.val ? '' : ' unset'}">${esc(r.val || 'leer')}</span>`;
+    if (r.step === 'table' && wiz.live) {
+      const seats = Object.values(wiz.data.seatMap || {});
+      // Kein Gesichter-Stapel mehr: Plätze und wie viele besetzt sind.
+      v = `<span class="v">${esc((intNum(wiz.data.players) || 6) + ' Plätze' + (seats.length ? ', ' + seats.length + ' besetzt' : ''))}</span>`;
+    }
+    return `<button type="button" class="wz-bill-row" data-step="${r.step}">
+        <span class="k">${esc(r.label)}</span>${v}<span class="chev" aria-hidden="true">›</span></button>`;
+  }).join('');
+}
+
+/** Summe unter dem Beleg: nachträglich der Saldo, live der Einsatz zum Start. */
+function wizBillTotal() {
+  const s = Object.assign({}, wiz.data, { type: wiz.type });
+  if ((wiz.mode === 'new' || wiz.mode === 'live') && wiz.live && wiz.type !== 'casino') {
+    return `<div class="wz-bill-total"><span class="k">Einsatz zum Start</span>
+      <span class="v">${money(invested(s))}</span></div>`;
+  }
+  const p = profit(s);
+  return `<div class="wz-bill-total"><span class="k">Saldo</span>
+    <span class="v ${cls(p)}">${signed(p)}</span></div>`;
+}
 
 /** Kurzform für „Zahl aus dem Feld, falls es auf dieser Seite steht". */
 function wizNum(id) {
@@ -2505,19 +3515,6 @@ function knownGames() {
     .sort((a, b) => a.localeCompare(b, 'de'));
 }
 
-/** Verdrahtung der beiden Auswahlseiten (Art, Erfassung): ein Tipp legt den
-    Wert fest und blättert weiter. `wiz.ret` fällt dabei weg — beide ändern
-    die Schrittfolge, danach läuft der Assistent wieder normal durch. */
-function wizChoice(set) {
-  $('#wizPick').onclick = (e) => {
-    const b = e.target.closest('[data-val]'); if (!b) return;
-    set(b.dataset.val);
-    wiz.ret = false;
-    wiz.idx += 1;
-    openWizPage();
-  };
-}
-
 /** Gegner-Chips samt „Gegner hinzufügen" — identisch im Assistenten und im
     Details-Schritt des kompakten Formulars. */
 function wireOpponentPicker() {
@@ -2528,17 +3525,25 @@ function wireOpponentPicker() {
   };
   const addOpp = $('#btnAddOpp'), oppInp = $('#f_newOpp');
   if (!addOpp || !oppInp) return;
+  const panel = $('#f_oppNew'), openBtn = $('#f_oppOpen'), typeBtn = $('#f_oppType');
+  wireNewOppFields('f_no');
+  if (openBtn) openBtn.onclick = () => { panel.classList.remove('hidden'); openBtn.classList.add('hidden'); };
+  if (typeBtn) typeBtn.onclick = () => {
+    oppInp.classList.remove('hidden'); typeBtn.classList.add('hidden'); oppInp.focus();
+  };
   // Neuer Gegner wird sofort gespeichert — die Gegner-Liste hängt nicht
   // daran, ob diese Session am Ende gesichert wird.
   const doAdd = () => {
-    const p = findOrCreatePlayer(oppInp.value);
-    if (!p) return;
+    const o = readNewOpp('f_no'), typed = oppInp.value.trim();
+    if (!typed && o.style === 'unknown' && !o.looks.length) { toast('Typ oder Merkmal antippen'); return; }
+    const p = createAnonPlayer(0, o.style, o.looks, typed);
     const sel = $$('#f_opp .tag.on').map((b) => b.dataset.pid);
     if (!sel.includes(p.id)) sel.push(p.id);
-    save();
     opp.innerHTML = playerChips(sel);
+    // Für den nächsten Gegner wieder leer, das Feld bleibt offen.
     oppInp.value = '';
-    oppInp.focus();
+    $$('#f_no_style button.on, #f_no_looks button.on').forEach((b) => b.classList.remove('on'));
+    toast(`„${p.name}“ hinzugefügt`);
   };
   addOpp.onclick = doAdd;
   oppInp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } };
@@ -2549,17 +3554,38 @@ function wizSummaryRows() {
   wizSteps().forEach((k) => {
     const S = WIZ_PAGES[k];
     if (!S.sum) return;
-    S.sum().forEach(([label, val]) => rows.push({
-      step: k, label, val: val == null ? '' : String(val),
-    }));
+    let own = S.sum().map(([label, val]) => ({ step: k, label, val: val == null ? '' : String(val) }));
+    // Tags, Notizen und Foto sind Beiwerk: leer stehen sie als eine Zeile da.
+    if (k === 'extras') {
+      const filled = own.filter((r) => r.val);
+      own = filled.length ? filled : [{ step: k, label: 'Notiz, Foto', val: '' }];
+    }
+    rows.push(...own);
   });
   return rows;
 }
 
+/** Fortschritt als Segmente unter dem Kopf, wie im Entwurf. Die Startseite
+    zählt nicht mit; die Zahl hängt an Art und Erfassung. */
 function wizProgress() {
-  const steps = wizSteps();
-  return `<div class="wiz-steps">${steps.map((_, i) =>
-    `<span class="wiz-dot${i === wiz.idx ? ' on' : ''}${i < wiz.idx ? ' done' : ''}"></span>`).join('')}</div>`;
+  const all = wizSteps(), key = all[wiz.idx];
+  const steps = all.filter((k) => k !== 'start' && (k === key || !wizSkips(k)));
+  const i = steps.indexOf(key);
+  if (steps.length < 2 || i < 0) return '';
+  return `<div class="wz-steps" role="img" aria-label="Schritt ${i + 1} von ${steps.length}">${steps.map((_, k) =>
+    `<span class="${k < i ? 'd' : k === i ? 'o' : ''}"></span>`).join('')}</div>`;
+}
+
+/** Hauptknopf mit Zeichen: Pfeil für Weiter, Haken fürs Speichern, Play zum Start. */
+const CTA_ICON = {
+  next: '<svg viewBox="0 0 24 24" class="st" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
+  ok: '<svg viewBox="0 0 24 24" class="st" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>',
+};
+function ctaSet(label, icon) {
+  // Nur noch Play vor „Session starten"; Pfeil und Haken hinter dem Text
+  // fallen weg, der Text allein sagt, was passiert.
+  $('#sheetSave').innerHTML = icon === 'play' ? CTA_ICON.play + esc(label) : esc(label);
 }
 
 function openWizPage() {
@@ -2568,60 +3594,112 @@ function openWizPage() {
   const key = steps[wiz.idx];
   const S = WIZ_PAGES[key];
 
-  openSheet(S.title(), `
-    ${wizProgress()}
-    <div class="wiz-q">${S.q()}</div>
-    ${S.html()}
-  `, S.choice ? null : (S.onNext || wizNext), (S.next ? S.next() : 'Weiter'));
+  openSheet('', `<div class="wz">
+      ${wizProgress()}
+      ${S.html()}
+    </div>`, S.choice ? null : (S.onNext || wizNext), S.next ? S.next() : 'Weiter');
   sheetKind = 'wiz';
+  sheetLook(key === 'start' ? 'start' : 'wz');
+  const h = S.head ? S.head() : TYPES[wiz.type].label;
+  if (Array.isArray(h)) sheetTitleHTML(h[0], h[1]); else sheetTitleHTML('', h);
+  $('#sheetSave').classList.toggle('xl', !!S.big);
+  if (!S.choice) ctaSet(S.next ? S.next() : 'Weiter', S.big ? 'play' : undefined);
 
-  // Nur ganz am Anfang bricht es wirklich ab — aus einer von der
-  // Zusammenfassung angesprungenen Seite geht es dorthin zurück.
-  $('#sheetCancel').textContent = (wiz.idx === 0 && !wiz.ret) ? 'Abbrechen' : 'Zurück';
-  $('#sheetCancel').onclick = wizBack;
+  // Zurück-Pfeil, sobald es einen vorigen Schritt gibt. Das rote X bricht
+  // ab; beim Abschließen führt es zurück an den Tisch, die Uhr läuft weiter.
+  const overview = key === 'summary' && (wiz.mode === 'edit' || wiz.mode === 'live');
+  if ((wiz.idx > 0 || wiz.ret) && !overview) setSheetBack(wizBack);
+  if (wiz.mode === 'finish' || wiz.mode === 'live') $('#sheetCancel').onclick = () => openLive();
   if (S.wire) S.wire();
+  kbdToFoot();
 
-  // Enter im Eingabefeld blättert weiter — sonst müsste man die Tastatur
-  // erst wegklappen, um an „Weiter" zu kommen.
-  if (!S.choice) {
-    $$('#sheetBody input:not([type=file])').forEach((el) => {
-      if (el.onkeydown) return;                 // Chip-Feld bringt seins schon mit
-      el.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); sheetSaveFn && sheetSaveFn(); } };
+  // Der Knopf nennt den Betrag mit, sobald er sich ändert (Buy-in).
+  if (S.next && !S.big && key === 'buyin') {
+    const h2 = amtHooks.f_buyin || {};
+    const prev = h2.onChange;
+    h2.onChange = (v) => { ctaSet('Weiter mit ' + money(v), 'next'); if (prev) prev(v); };
+    amtRefresh('f_buyin');
+  }
+  if (key === 'table') {
+    // „Überspringen" wird zu „Weiter", sobald jemand sitzt.
+    $('#wzTable').addEventListener('click', () => {
+      ctaSet(Object.keys(wiz.data.seatMap || {}).length ? 'Weiter' : 'Überspringen', 'next');
     });
-    if (S.focus) {
-      const first = $('#sheetBody input:not(.hidden):not([type=file])');
-      if (first) { first.focus(); first.select && first.select(); }
-    }
   }
 }
 
 function wizNext() {
   const S = WIZ_PAGES[wizSteps()[wiz.idx]];
   if (S.read) S.read();
-  if (wiz.ret) { wiz.ret = false; wiz.idx = wizSteps().indexOf('summary'); }
-  else wiz.idx += 1;
+  const steps = wizSteps();
+  const end = steps.indexOf(wiz.live && wiz.mode === 'new' && wiz.type !== 'casino' ? 'ready' : 'summary');
+  if (wiz.ret && end >= 0) { wiz.ret = false; wiz.idx = end; }
+  else {
+    wiz.idx += 1;
+    while (wiz.idx < steps.length - 1 && wizSkips(steps[wiz.idx])) wiz.idx += 1;
+  }
+  tableSel = null;
   openWizPage();
 }
 
-/** „Zurück" — aus einer über die Zusammenfassung angesprungenen Seite
-    zurück zur Zusammenfassung, sonst eine Seite nach hinten. Antworten
-    werden auch dabei übernommen, damit beim Vorblättern nichts fehlt. */
+/** „Zurück" — aus einer über den Beleg angesprungenen Seite zurück zum
+    Beleg, sonst eine Seite nach hinten. Antworten werden dabei übernommen. */
 function wizBack() {
   const S = WIZ_PAGES[wizSteps()[wiz.idx]];
   if (S.read) S.read();
-  if (wiz.ret) { wiz.ret = false; wiz.idx = wizSteps().indexOf('summary'); }
+  const steps = wizSteps();
+  const end = steps.indexOf(wiz.live && wiz.mode === 'new' && wiz.type !== 'casino' ? 'ready' : 'summary');
+  if (wiz.ret && end >= 0) { wiz.ret = false; wiz.idx = end; }
   else if (wiz.idx === 0) { closeSheet(); return; }
-  else wiz.idx -= 1;
+  else {
+    wiz.idx -= 1;
+    while (wiz.idx > 0 && wizSkips(steps[wiz.idx])) wiz.idx -= 1;
+  }
+  if (wiz.idx === 0 && wiz.mode === 'new') { wiz.picked = false; wiz.skip = null; }
+  tableSel = null;
   openWizPage();
 }
 
-/** Ende des Assistenten: entweder Uhr an oder direkt in die Liste. */
+/** Ende des Assistenten: Uhr an, Session gespeichert oder abgeschlossen. */
 function wizFinish() {
   const s = Object.assign({ id: uid() }, wiz.data, { type: wiz.type });
-  if (wiz.live && wiz.type !== 'casino') { startLive(wiz.type, s); return; }
+  learnTags(s.tags);
+  if (wiz.mode === 'edit') {
+    const ex = db.sessions.find((x) => x.id === s.id); if (!ex) return;
+    delete s.seatMap;
+    Object.assign(ex, s); save(); closeSheet(); render();
+    toast('Gespeichert');
+    return;
+  }
+  if (wiz.mode === 'live') {
+    const L = db.live; if (!L) return;
+    delete s.id; delete s.type; delete s.date;
+    Object.assign(L.data, s);
+    save(); renderLiveBar(); openLive();
+    toast('Details übernommen');
+    return;
+  }
+  if (wiz.mode === 'finish') {
+    const L = db.live;
+    if (L) {
+      s.stackLog = L.stackLog || [];
+      s.marks = L.marks || [];
+    }
+    delete s.stack; delete s.playersLeft;
+    db.sessions.push(s); db.live = null; save(); closeSheet(); render(); wakeSync();
+    toast('Session gespeichert');
+    return;
+  }
+  if (wiz.saveTpl && !wiz.tpl) saveTemplate(wiz.type, s, wiz.live ? wiz.stackEvery : 0);
+  if (wiz.live && wiz.type !== 'casino') {
+    startLive(wiz.type, s, { ago: wiz.startAgo || 0, every: wiz.stackEvery || 0 });
+    return;
+  }
   if (!s.date) s.date = new Date().toISOString();
+  delete s.seatMap;
+  delete s.stack;
   db.sessions.push(s); save(); closeSheet(); render();
-  toast('Session gespeichert');
+  toast(wiz.saveTpl && !wiz.tpl ? 'Session und Vorlage gespeichert' : 'Session gespeichert');
 }
 
 /* ── Live-Session ───────────────────────────────────────────── */
@@ -2630,16 +3708,56 @@ function elapsed() {
   return db.live.elapsedMs + (db.live.running ? Date.now() - db.live.lastStart : 0);
 }
 
-/** Uhr an. `data` kommt fertig aus dem Assistenten — die Session beginnt
-    jetzt, ein im Assistenten gesetztes Datum spielt deshalb keine Rolle. */
-function startLive(type, data) {
+/** Uhr an. `o.ago` datiert den Start zurück (erst am Tisch an die App
+    gedacht), `o.every` ist der Takt der Stack-Abfrage in Minuten. */
+function startLive(type, data, o) {
+  o = o || {};
+  const ago = Math.max(0, intNum(o.ago)) * 60000;
+  const now = Date.now();
+  const stack = type === 'mtt' ? intNum(data.startStack) : num(data.buyin);
   db.live = {
     type, data: Object.assign({}, data),
-    elapsedMs: 0, running: true, lastStart: Date.now(),
-    startedAt: new Date().toISOString(),
+    elapsedMs: ago, running: true, lastStart: now,
+    startedAt: new Date(now - ago).toISOString(),
+    stack,                                     // aktueller Stack (Euro bzw. Chips)
+    stackLog: stack ? [{ t: now - ago, v: stack }] : [],
+    marks: [],                                 // [{t, k}] Ereignisse mit Uhrzeit
+    every: intNum(o.every),                    // Stack-Abfrage alle … Minuten, 0 = aus
+    nextAsk: intNum(o.every) ? now + intNum(o.every) * 60000 : 0,
+    lastBuy: num(data.buyin),                  // Betrag für „+ Nachkauf" mit einem Tipp
+    playersLeft: type === 'mtt' ? intNum(data.fieldSize || data.players) : 0,
+    name: o.tpl || tplName(type, data),       // steht oben am Tisch: „Live · Freitagsrunde"
   };
-  save(); closeSheet(); render(); openLive();
-  toast('Session läuft');
+  if (type === 'mtt' && !db.live.data.entries) db.live.data.entries = 1;
+  save(); render();
+  openGoodLuck(o.tpl || tplName(type, data));
+}
+
+/* ── Viel Glück ─────────────────────────────────────────────────
+   Ruhig und ohne Bewegung: Schriftzug, worum es geht, seit wann die Uhr
+   läuft. Nach zwei Sekunden geht es von selbst an den Tisch. */
+let vgTimer = null;
+function openGoodLuck(name) {
+  const L = db.live; if (!L) return;
+  const d = L.data;
+  const sub = L.type === 'cash'
+    ? 'Buy-in ' + money(num(d.buyin)) + (d.players ? ', ' + d.players + ' Spieler' : '')
+    : 'Buy-in ' + money(num(d.buyin)) + ' + ' + money(num(d.fee)) + (d.startStack ? ', ' + nf0.format(d.startStack) + ' Chips' : '');
+  const since = new Date(L.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  openSheet('', `<div class="vg" id="vgPage">
+      <div class="vg-suit" aria-hidden="true">${TYPE_MARK[L.type] || '♠'}</div>
+      <h2 class="vg-h">Viel Glück.</h2>
+      <div class="vg-rule"></div>
+      <p class="vg-p"><b>${esc(name)}</b><br>${esc(sub)}</p>
+      <p class="vg-t">Uhr läuft seit ${since}</p>
+    </div>`, () => openLive(), 'Zum Tisch');
+  sheetKind = 'live';
+  sheetLook('bare');
+  ctaSet('Zum Tisch', 'next');
+  footExtra('<p class="foot-hint">Wechselt nach 2 Sekunden von selbst.</p>');
+  $('#sheetCancel').onclick = () => { clearTimeout(vgTimer); closeSheet(); };
+  clearTimeout(vgTimer);
+  vgTimer = setTimeout(() => { if ($('#vgPage')) openLive(); }, 2000);
 }
 
 function renderLiveBar() {
@@ -2647,144 +3765,443 @@ function renderLiveBar() {
   if (!db.live) { bar.classList.add('hidden'); return; }
   bar.classList.remove('hidden');
   const d = db.live.data;
-  $('#liveTitle').textContent = TYPES[db.live.type].label + (db.live.running ? '' : ' · pausiert');
-  $('#liveSub').textContent = [d.stakes, d.location].filter(Boolean).join(' · ') || 'läuft';
+  $('#liveTitle').textContent = TYPES[db.live.type].label + (db.live.running ? '' : ', pausiert');
+  $('#liveSub').textContent = [d.stakes, d.location].filter(Boolean).join(', ') || 'läuft';
   $('#liveTimer').textContent = fmtClock(elapsed());
   bar.querySelector('.livebar-dot').style.animationPlayState = db.live.running ? 'running' : 'paused';
 }
 
+/** Stack-Stufen am Tisch: Cash in Euro (feiner bei kleinen Blinds),
+    Turnier in Chips passend zum Startstack. */
+function liveSteps(L) {
+  if (L.type === 'mtt') {
+    const s = intNum(L.data.startStack) || 20000;
+    return s >= 10000 ? [-5000, -1000, 1000, 5000] : [-500, -100, 100, 500];
+  }
+  return amtSteps(Math.max(num(L.data.buyin), 1));
+}
+const liveFmt = (L, v) => (L.type === 'mtt' ? nf0.format(v) : money(v));
+
+/** Stackstand merken. Mehrere Tipps hintereinander ergeben einen Eintrag. */
+function logStack(L, v) {
+  L.stack = Math.max(0, Math.round(v * 100) / 100);
+  const now = Date.now(), last = L.stackLog[L.stackLog.length - 1];
+  if (last && now - last.t < 90000) { last.v = L.stack; last.t = now; }
+  else L.stackLog.push({ t: now, v: L.stack });
+}
+
+const MARKS = [['bigpot', 'Big Pot'], ['badbeat', 'Bad Beat'], ['tilt', 'Tilt'], ['table', 'Tischwechsel']];
+const EVERY_LABEL = { 0: 'aus', 30: 'alle 30 Min', 60: 'stündlich' };
+const hhmm = (t) => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+
+/** Laufende Sessions aus einer älteren Fassung kennen Stack, Marker und
+    Abfrage noch nicht: ergänzen, statt über undefined zu stolpern. */
+function liveFill(L) {
+  if (!L) return;
+  if (!Array.isArray(L.stackLog)) L.stackLog = [];
+  if (!Array.isArray(L.marks)) L.marks = [];
+  if (L.stack == null) L.stack = L.type === 'mtt' ? intNum(L.data && L.data.startStack) : num(L.data && L.data.buyin);
+  L.every = intNum(L.every);
+  if (!L.nextAsk) L.nextAsk = L.every ? Date.now() + L.every * 60000 : 0;
+  if (L.lastBuy == null) L.lastBuy = num(L.data && L.data.buyin);
+  if (L.playersLeft == null) L.playersLeft = 0;
+  if (!L.name) L.name = tplName(L.type, L.data || {});
+}
+
+/* ── Bildschirm wach halten ─────────────────────────────────────
+   Am Tisch liegt das Handy oft minutenlang still. Die Wake-Lock-Schnittstelle
+   hält den Bildschirm an, solange eine Session läuft und „Display an" steht.
+   Der Browser gibt die Sperre beim Wegwechseln selbst frei; beim Zurückkommen
+   holt wakeSync() sie neu. Ohne Unterstützung bleibt der Knopf weg. */
+let wakeLock = null;
+const wakeOk = () => 'wakeLock' in navigator;
+async function wakeSync() {
+  const want = !!(db.live && db.live.running && db.live.wake !== false && !document.hidden);
+  try {
+    if (want && !wakeLock && wakeOk()) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!want && wakeLock) {
+      const w = wakeLock; wakeLock = null; await w.release();
+    }
+  } catch (e) { wakeLock = null; /* z.B. Akkusparmodus: dann eben ohne */ }
+}
+
+/** Stackverlauf als Treppenlinie: der Stack ändert sich sprunghaft, nicht
+    gleitend. Gestrichelt der Einsatz (Cash) bzw. Startstack (Turnier). */
+function liveSpark(L, base) {
+  const now = Date.now(), t0 = new Date(L.startedAt).getTime();
+  const pts = (L.stackLog || []).map((e) => [e.t, num(e.v)]);
+  if (!pts.length || pts[0][0] > t0) pts.unshift([t0, pts.length ? pts[0][1] : num(L.stack)]);
+  pts.push([now, num(L.stack)]);
+  const W = 343, H = 64, P = 8;
+  const vals = pts.map((p) => p[1]).concat(base);
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const x = (t) => ((t - t0) / Math.max(1, now - t0)) * (W - 6) + 2;
+  const y = (v) => H - P - 12 - ((v - lo) / span) * (H - 2 * P - 12) + 6;
+  let d = `M${x(pts[0][0]).toFixed(1)},${y(pts[0][1]).toFixed(1)}`;
+  for (let i = 1; i < pts.length; i++) d += ` H${x(pts[i][0]).toFixed(1)} V${y(pts[i][1]).toFixed(1)}`;
+  const last = pts[pts.length - 1];
+  return `<svg class="lv-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+      <line class="base" x1="0" x2="${W}" y1="${y(base).toFixed(1)}" y2="${y(base).toFixed(1)}"/>
+      <path class="ln" d="${d}"/><circle class="dot" cx="${x(last[0]).toFixed(1)}" cy="${y(last[1]).toFixed(1)}" r="4"/></svg>
+    <div class="lv-spark-x num"><span>${hhmm(t0)}</span><span>jetzt</span></div>`;
+}
+
+/* ── Live-Bildschirm ───────────────────────────────────────────
+   Oben Uhr, Stack und Verlauf zum Ablesen, unten im Daumenbereich alles
+   zum Antippen. Jede Aktion ist ein Tipp; Details, Tisch und Verwerfen
+   liegen eine Ebene tiefer. */
 function openLive() {
   const L = db.live; if (!L) return;
-  const d = L.data;
-  const addLabel = L.type === 'cash' ? 'Nachkauf hinzufügen' : 'Re-entry / Addon';
+  liveFill(L);
+  clearTimeout(vgTimer);
+  const d = L.data, mtt = L.type === 'mtt';
+  const inv = invested(Object.assign({ type: L.type }, d));
+  const diff = num(L.stack) - inv;
   const opp = (d.playerIds || []).map(playerById).filter(Boolean);
-  openSheet(TYPES[L.type].label + ' läuft', `
-    <div class="live-panel">
-      <div class="live-clock" id="lvClock">${fmtClock(elapsed())}</div>
-      <div class="live-state" id="lvState">${L.running ? 'läuft' : 'pausiert'}</div>
-    </div>
-    <div class="bd" style="margin-bottom:10px">
-      <div class="bd-row"><span>Ort</span><span class="c"></span><span class="v">${esc(d.location || '—')}</span></div>
-      ${L.type === 'cash'
-        ? `<div class="bd-row"><span>Stakes</span><span class="c"></span><span class="v">${esc(d.stakes || '—')}</span></div>
-           <div class="bd-row"><span>Investiert</span><span class="c"></span><span class="v" id="lvIn">${money(invested(d))}</span></div>`
-        : `<div class="bd-row"><span>Entries</span><span class="c"></span><span class="v" id="lvEntries">${d.entries || 1}</span></div>
-           <div class="bd-row"><span>Investiert</span><span class="c"></span><span class="v" id="lvIn">${money(invested(d))}</span></div>`}
-    </div>
-    <button class="btn btn-block" id="lvEdit" style="margin-bottom:16px">✎ Details bearbeiten</button>
-
-    <div class="sec-title">Gegner am Tisch</div>
-    <div class="tagbox" id="lvOpp" style="margin-bottom:16px">${opp.length
-      ? opp.map((p) => `<button type="button" class="tag" data-note="${p.id}">${styleOf(p).em} ${esc(p.name)} <span class="muted">✎</span></button>`).join('')
-      : '<span class="hint">Über „Details bearbeiten“ eintragen.</span>'}</div>
-
-    <div class="btn-row" style="margin-bottom:8px">
-      <button class="btn" id="lvToggle">${L.running ? '⏸ Pause' : '▶︎ Weiter'}</button>
-      <button class="btn" id="lvAdd">＋ ${addLabel}</button>
-    </div>
-    <button class="btn btn-primary btn-block" id="lvEnd">Session beenden</button>
-    <button class="btn btn-danger btn-block" id="lvCancel" style="margin-top:8px">Verwerfen</button>
-  `, null);
+  const undo = L.undo && Date.now() - L.undo.t < 10000 ? L.undo : null;
+  const markCount = (k) => (L.marks || []).filter((m) => m.k === k).length;
+  const today = dayKey(new Date());
+  const obs = opp.reduce((n, p) => n + (p.notes || []).filter((x) => x.date && dayKey(new Date(x.date)) === today).length, 0);
+  const sub = mtt ? [d.location, money(num(d.buyin)) + ' + ' + money(num(d.fee))] : [d.location, d.stakes];
+  const base = mtt ? intNum(d.startStack) || num(L.stack) : inv;
+  openSheet('', `<div class="lv" id="lvPage">
+      <div class="lv-head">
+        <button type="button" class="sh-back" id="lvHome" aria-label="Zur Übersicht"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <span class="t"><i class="dot${L.running ? '' : ' off'}" aria-hidden="true"></i>${esc(L.name)}</span>
+        ${wakeOk() ? `<button type="button" class="lv-wake${L.wake !== false ? ' on' : ''}" id="lvWake" aria-pressed="${L.wake !== false}">${L.wake !== false ? 'Display an' : 'Display aus'}</button>` : '<span></span>'}
+      </div>
+      <div class="lv-clock num${L.running ? '' : ' paused'}" id="lvClock">${fmtClock(elapsed())}</div>
+      <div class="lv-sub num">${L.running ? '' : 'Pause, '}seit ${hhmm(L.startedAt)}${sub.filter(Boolean).length ? ', ' + esc(sub.filter(Boolean).join(', ')) : ''}</div>
+      <div class="lv-stk">
+        <div><span class="lbl">${mtt ? 'Chips' : 'Stack'}</span><b class="num">${liveFmt(L, num(L.stack))}</b></div>
+        ${mtt ? `<div class="r"><span class="lbl">Startstack</span><b class="num">${d.startStack ? nf0.format(intNum(d.startStack)) : '–'}</b></div>`
+          : `<div class="r"><span class="lbl">Stand</span><b class="num ${cls(diff)}">${signed(diff)}</b></div>`}
+      </div>
+      ${liveSpark(L, base)}
+      <div class="lv-grow"></div>
+      <div class="lv-steps num" id="lvStack">${liveSteps(L).map((v) =>
+        `<button type="button" data-add="${v}" class="${v < 0 ? 'm' : 'p'}">${v < 0 ? '−' : '+'}${mtt
+          ? (Math.abs(v) >= 1000 ? Math.abs(v) / 1000 + 'k' : Math.abs(v)) : nfa.format(Math.abs(v))}</button>`).join('')}
+        <button type="button" class="n" id="lvExact">Genau</button></div>
+      ${mtt && d.fieldSize ? `<div class="lv-left" id="lvLeft"><div><span class="lbl">Spieler übrig</span>
+          <b class="num">${L.playersLeft || '–'} <small>von ${esc(String(d.fieldSize))}</small></b></div>
+        <button type="button" class="m" data-left="-1">−1</button><button type="button" data-left="1">+1</button></div>` : ''}
+      <div class="lv-two">
+        ${mtt
+          ? `<button type="button" class="acc" id="lvAdd">Re-entry<small>${money(num(d.buyin) + num(d.fee))}</small></button>
+             <button type="button" id="lvAddon">Add-on<small>${d.addon ? money(num(d.addon)) + ' bisher' : 'Betrag wählen'}</small></button>`
+          : `<button type="button" class="acc" id="lvAdd">Nachkauf<small>${money(num(L.lastBuy) || num(d.buyin))}, lang: anderer</small></button>
+             <button type="button" id="lvToggle">${L.running ? 'Pause<small>Uhr anhalten</small>' : 'Weiter<small>Uhr läuft wieder</small>'}</button>`}
+      </div>
+      ${undo ? `<button type="button" class="lv-undo" id="lvUndo">${esc(undo.label)} rückgängig</button>` : ''}
+      <div class="lv-marks" id="lvMarks" aria-label="Markieren, mit Uhrzeit">${MARKS.map(([k, l]) =>
+        `<button type="button" data-mark="${k}">${esc(l)}${markCount(k) ? ` <small>${markCount(k)}</small>` : ''}</button>`).join('')}</div>
+      <div class="lv-rows">
+        <div class="lv-row"><span class="k">Stack-Abfrage</span>
+          ${segPick('lvEvery', [['0', 'Aus'], ['30', '30 Min'], ['60', 'stündlich']], String(L.every || 0), 'mini')}</div>
+        <button type="button" class="lv-row" id="lvTable"><span class="k">Tisch</span>
+          <span class="v">${opp.length ? opp.length + (opp.length === 1 ? ' Gegner' : ' Gegner') : 'noch leer'}<small>${obs ? obs + (obs === 1 ? ' Beobachtung' : ' Beobachtungen') + ' heute' : 'Beobachtung antippen'}</small></span><i class="chev" aria-hidden="true"></i></button>
+        ${mtt ? `<button type="button" class="lv-row" id="lvToggle"><span class="k">Uhr</span><span class="v">${L.running ? 'anhalten' : 'weiterlaufen lassen'}</span><i class="chev" aria-hidden="true"></i></button>` : ''}
+        <button type="button" class="lv-row" id="lvEdit"><span class="k">Details</span><span class="v">${esc((mtt ? [d.location] : [d.stakes, d.location]).filter(Boolean).join(', ') || 'ändern')}<small>auch Verwerfen</small></span><i class="chev" aria-hidden="true"></i></button>
+      </div>
+    </div>`, () => endLive(), mtt ? 'Ausgeschieden' : 'Session beenden');
   sheetKind = 'live';
-
+  sheetLook('bare');
+  ctaSet(mtt ? 'Ausgeschieden' : 'Session beenden');
+  const again = () => { save(); openLive(); renderLiveBar(); };
   $('#lvEdit').onclick = () => editLiveDetails();
-  $('#lvOpp').onclick = (e) => {
-    const b = e.target.closest('[data-note]'); if (!b) return;
-    askPlayerNote(b.dataset.note, openLive);
+  $('#lvHome').onclick = () => closeSheet();
+  $('#lvTable').onclick = () => openLiveTable();
+  const wk = $('#lvWake');
+  if (wk) wk.onclick = () => { L.wake = L.wake === false; save(); wakeSync(); openLive(); };
+  wireSeg('lvEvery', (v) => {
+    L.every = intNum(v);
+    L.nextAsk = L.every ? Date.now() + L.every * 60000 : 0;
+    toast(L.every ? 'Stack-Abfrage ' + EVERY_LABEL[L.every] : 'Stack-Abfrage aus');
+    save();
+  });
+  $('#lvStack').onclick = (e) => {
+    if (e.target.closest('#lvExact')) { openStackAsk(false); return; }
+    const b = e.target.closest('[data-add]'); if (!b) return;
+    logStack(L, num(L.stack) + num(b.dataset.add));
+    again();
   };
-
+  const left = $('#lvLeft');
+  if (left) left.onclick = (e) => {
+    const b = e.target.closest('[data-left]'); if (!b) return;
+    L.playersLeft = Math.min(intNum(d.fieldSize) || 9999, Math.max(1, intNum(L.playersLeft) + Number(b.dataset.left)));
+    again();
+  };
   $('#lvToggle').onclick = () => {
     if (L.running) { L.elapsedMs = elapsed(); L.running = false; }
-    else { L.lastStart = Date.now(); L.running = true; }
+    else {
+      L.lastStart = Date.now(); L.running = true;
+      if (L.every) L.nextAsk = Date.now() + L.every * 60000;
+    }
+    again(); wakeSync();
+  };
+  // Nachkauf: kurz tippen = wie zuletzt, lange drücken = anderer Betrag.
+  const add = $('#lvAdd');
+  let lpTimer = null, lpFired = false;
+  if (!mtt) {
+    add.addEventListener('pointerdown', () => {
+      lpFired = false; clearTimeout(lpTimer);
+      lpTimer = setTimeout(() => {
+        lpFired = true;
+        if (navigator.vibrate) { try { navigator.vibrate(30); } catch (e) { /* egal */ } }
+        openLiveAmount('rebuy');
+      }, 550);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => add.addEventListener(ev, () => clearTimeout(lpTimer)));
+    add.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+  add.onclick = () => {
+    if (lpFired) { lpFired = false; return; }
+    if (mtt) {
+      d.entries = Math.max(1, intNum(d.entries) || 1) + 1;
+      if (d.startStack) logStack(L, intNum(d.startStack));
+      L.undo = { k: 'reentry', t: Date.now(), label: 'Re-entry' };
+      toast('Re-entry erfasst');
+    } else {
+      const v = num(L.lastBuy) || num(d.buyin);
+      d.buyin = num(d.buyin) + v;
+      logStack(L, num(L.stack) + v);
+      L.undo = { k: 'rebuy', v, t: Date.now(), label: 'Nachkauf ' + money(v) };
+      toast('Nachkauf ' + money(v) + ' erfasst');
+    }
+    again();
+  };
+  const addon = $('#lvAddon');
+  if (addon) addon.onclick = () => openLiveAmount('addon');
+  const un = $('#lvUndo');
+  if (un) un.onclick = () => {
+    const u = L.undo; L.undo = null;
+    if (u.k === 'rebuy') { d.buyin = Math.max(0, num(d.buyin) - u.v); logStack(L, num(L.stack) - u.v); }
+    if (u.k === 'reentry') d.entries = Math.max(1, intNum(d.entries) - 1);
+    if (u.k === 'addon') { d.addon = Math.max(0, num(d.addon) - u.v); }
+    toast('Rückgängig gemacht');
+    again();
+  };
+  $('#lvMarks').onclick = (e) => {
+    const b = e.target.closest('[data-mark]'); if (!b) return;
+    L.marks.push({ t: Date.now(), k: b.dataset.mark });
+    toast(MARKS.find((m) => m[0] === b.dataset.mark)[1] + ' markiert, ' + hhmm(Date.now()));
+    again();
+  };
+  wakeSync();
+}
+
+/** Gegner am Tisch: antippen öffnet die Beobachtungen. Neue Gegner kommen
+    über „Details", dort sitzt der Tisch. */
+function openLiveTable() {
+  const L = db.live; if (!L) return;
+  const opp = (L.data.playerIds || []).map(playerById).filter(Boolean);
+  const today = dayKey(new Date());
+  openSheet('Tisch', `<div class="wz">
+      ${opp.length ? `<div class="lv-rows">${opp.map((p) => {
+        const n = (p.notes || []).filter((x) => x.date && dayKey(new Date(x.date)) === today).length;
+        return `<button type="button" class="lv-row" data-pid="${p.id}"><span class="k nm">${esc(p.name)}</span>
+          <span class="v">${esc(styleLabel(p.style || 'unknown'))}<small>${n ? n + ' heute' : 'Beobachtung antippen'}</small></span><i class="chev" aria-hidden="true"></i></button>`;
+      }).join('')}</div>` : wzNote('Noch niemand am Tisch.')}
+    </div>`, () => { wiz = { mode: 'live', type: L.type, data: JSON.parse(JSON.stringify(L.data)), live: true, picked: true, idx: 0, ret: false };
+      wiz.idx = Math.max(0, wizSteps().indexOf(L.type === 'cash' ? 'table' : 'summary')); wiz.ret = true; openWizPage(); },
+    L.type === 'cash' ? 'Plätze ändern' : 'Details');
+  sheetKind = 'live';
+  sheetLook('wz');
+  setSheetBack(openLive);
+  $('#sheetCancel').onclick = openLive;
+  $('#sheetBody').onclick = (e) => {
+    const b = e.target.closest('[data-pid]'); if (b) askPlayerNote(b.dataset.pid, openLiveTable);
+  };
+}
+
+/** Nachkauf mit eigenem Betrag oder Add-on: Betragswähler statt Tastatur. */
+function openLiveAmount(kind) {
+  const L = db.live; if (!L) return;
+  const d = L.data;
+  const base = kind === 'addon' ? (num(L.lastAddon) || num(d.buyin) || 10) : (num(L.lastBuy) || num(d.buyin) || 20);
+  openSheet(kind === 'addon' ? 'Add-on' : 'Nachkauf', `<div class="wz">
+      ${amtPick('f_live', base, { presets: [[base / 2, ''], [base, 'wie zuletzt'], [base * 2, '']].filter((p) => p[0] > 0),
+        steps: amtSteps(base), chips: amtChips(base) })}
+    </div>`, () => {
+    const v = amtValue('f_live');
+    if (!v) { toast('Betrag fehlt'); return; }
+    if (kind === 'addon') {
+      d.addon = num(d.addon) + v; L.lastAddon = v;
+      L.undo = { k: 'addon', v, t: Date.now(), label: 'Add-on ' + money(v) };
+      toast('Add-on ' + money(v) + ' erfasst');
+    } else {
+      d.buyin = num(d.buyin) + v; L.lastBuy = v;
+      logStack(L, num(L.stack) + v);
+      L.undo = { k: 'rebuy', v, t: Date.now(), label: 'Nachkauf ' + money(v) };
+      toast('Nachkauf ' + money(v) + ' erfasst');
+    }
+    save(); openLive(); renderLiveBar();
+  }, 'Hinzufügen');
+  sheetKind = 'live';
+  sheetLook('wz');
+  ctaSet('Hinzufügen', 'ok');
+  setSheetBack(openLive);
+  $('#sheetCancel').onclick = openLive;
+  wireAmt('f_live');
+  kbdToFoot();
+}
+
+/* ── Stack-Abfrage ──────────────────────────────────────────────
+   Im gewählten Takt fragt die App nach dem Stack, im Vollbild und mit
+   kurzem Vibrieren. Das geht nur, solange sie offen ist: eine Web-App
+   ohne Server kann im Hintergrund keine Benachrichtigung planen. Beim
+   Zurückkommen kommt die fällige Frage deshalb sofort. Das rote X lässt
+   die Frage diesmal aus. */
+function openStackAsk(timed) {
+  const L = db.live; if (!L) return;
+  const mtt = L.type === 'mtt';
+  const cur = num(L.stack);
+  const done = () => {
+    if (timed && L.every) L.nextAsk = Date.now() + L.every * 60000;
     save(); openLive(); renderLiveBar();
   };
-  $('#lvAdd').onclick = () => {
-    const cash = L.type === 'cash';
-    askText(cash ? 'Nachkauf' : 'Re-entry / Addon',
-      cash ? 'Betrag des Nachkaufs (€)' : 'Zusätzliche Entries',
-      { numeric: true, value: cash ? (num(d.buyin) || '') : 1, okLabel: 'Hinzufügen' },
-      (val) => {
-        const v = num(val);
-        if (!v) { toast('Betrag fehlt'); return; }
-        if (cash) d.buyin = num(d.buyin) + v;
-        else d.entries = Math.max(1, num(d.entries) || 1) + Math.max(1, v);
-        save(); openLive();
-        toast(cash ? 'Nachkauf erfasst' : 'Re-entry erfasst');
-      }, openLive);
-  };
-  $('#lvCancel').onclick = () => {
-    askSheet('Session verwerfen', 'Die laufende Session wird nicht gespeichert. Die Uhr und alle Eingaben sind dann weg.',
-      'Verwerfen', () => { db.live = null; save(); closeSheet(); render(); toast('Session verworfen'); },
-      openLive, true);
-  };
-  $('#lvEnd').onclick = () => endLive();
+  const last = L.stackLog && L.stackLog.length ? L.stackLog[L.stackLog.length - 1] : null;
+  const now = Date.now();
+  const since = last ? Math.max(1, Math.round((now - last.t) / 60000)) : 0;
+  openSheet('Stack-Abfrage', `<div class="wz sq">
+      <div class="sq-meta num">${timed ? hhmm(now) + (since ? ', seit ' + since + ' Min' : '') + (L.every ? ', nächste um ' + hhmm(now + L.every * 60000) : '')
+        : last ? 'Letzter Wert ' + esc(liveFmt(L, last.v)) + ' um ' + hhmm(last.t) : ''}</div>
+      ${amtPick('f_stackq', cur, { unit: mtt ? 'chips' : 'eur', pad: true })}
+    </div>`, () => { logStack(L, amtValue('f_stackq')); done(); }, 'Stack speichern');
+  sheetKind = 'live';
+  sheetLook('wz');
+  ctaSet('Stack speichern');
+  $('#sheetCancel').onclick = done;
+  if (!timed) setSheetBack(openLive);
+  const bb = num(L.data.bb);
+  wireAmt('f_stackq', (v) => {
+    if (mtt) return '';
+    const inv = invested(Object.assign({ type: L.type }, L.data));
+    return [bb && v ? nf0.format(v / bb) + ' BB' : '', 'Stand ' + signed(v - inv)].filter(Boolean).join(', ');
+  });
+  if (timed) {
+    footExtra('<button type="button" class="foot-link" id="lvSame">Unverändert</button>');
+    $('#lvSame').onclick = () => { logStack(L, cur); done(); };
+  }
+  if (timed && navigator.vibrate) { try { navigator.vibrate([120, 80, 120]); } catch (e) { /* egal */ } }
+}
+/** Fällig? Nur fragen, wenn nichts anderes offen ist als der Tisch. */
+function checkStackAsk() {
+  const L = db.live;
+  if (!L || !L.running || !L.every || !L.nextAsk || document.hidden) return;
+  if (Date.now() < L.nextAsk) return;
+  const open = !$('#sheet').classList.contains('hidden');
+  if (open && !$('#lvPage')) return;
+  openStackAsk(true);
 }
 
 /** Ort, Stakes, Buy-in, Gegner & Notizen ändern, während die Uhr läuft.
     Die Dauer bleibt außen vor — die kommt aus dem Timer. */
 function editLiveDetails() {
   const L = db.live; if (!L) return;
-  wiz = { mode: 'live', type: L.type, data: Object.assign({}, L.data, { date: L.startedAt }), step: 1 };
-  openWizardStep();
+  wiz = { mode: 'live', type: L.type, data: JSON.parse(JSON.stringify(L.data)), live: true, picked: true, idx: 0, ret: false };
+  wiz.idx = wizSteps().indexOf('summary');
+  openWizPage();
 }
 
+/** Beenden: Cash-out bzw. Ergebnis per Betragswähler, vorbelegt mit dem
+    letzten Stack bzw. dem Platz aus „Spieler übrig". */
 function endLive() {
   const L = db.live; if (!L) return;
   const d = Object.assign({}, L.data, {
     date: L.startedAt,
     durationMin: Math.round(elapsed() / 60000),
+    stack: L.stack,
+    playersLeft: L.type === 'mtt' ? L.playersLeft : undefined,
   });
-  wiz = { mode: 'finish', type: L.type, data: d, step: 1 };
-  openWizardStep();
+  if (L.type === 'mtt' && !d.place && L.playersLeft) d.place = L.playersLeft;
+  delete d.seatMap;
+  // Was am Tisch markiert wurde, steht in der Notiz schon ausgewählt.
+  const MARK_TAG = { bigpot: 'Big Pot', badbeat: 'Bad Beat', tilt: 'Tilt' };
+  d.tags = [...new Set((d.tags || []).concat((L.marks || []).map((m) => MARK_TAG[m.k]).filter(Boolean)))];
+  wiz = { mode: 'finish', type: L.type, data: d, live: true, picked: true, idx: 0, ret: false };
+  openWizPage();
 }
 
 setInterval(() => {
   if (!db.live || !db.live.running) return;
   renderLiveBar();
   const c = $('#lvClock'); if (c) c.textContent = fmtClock(elapsed());
+  checkStackAsk();
 }, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkStackAsk(); wakeSync(); });
 
 /* ── Bankroll-Detail & Ein-/Auszahlungen ────────────────────── */
+/* Ein- und Auszahlung ohne Tastatur: Richtung als Segment, Betrag über
+   Vorgaben (Ziffernblock nur bei Bedarf), Grund als Chip. Der Grund landet
+   wie bisher in t.note, alte Buchungen mit Freitext bleiben lesbar. */
+const TX_REASONS = ['Aufgefüllt', 'Gewinn abgehoben', 'Rakeback', 'Bonus'];
+const TX_DEFAULT = { in: 'Aufgefüllt', out: 'Gewinn abgehoben' };
+
 function openBankroll(k) {
   const list = [...txnsOf(k)].sort((a, b) => new Date(b.date) - new Date(a.date));
-  openSheet(TYPES[k].label, `
-    <div class="hero" style="padding-top:0">
-      <div class="hero-label">Bankroll</div>
-      <div class="hero-value ${cls(bankroll(k))}">${money(bankroll(k))}</div>
-      <div class="hero-sub">${signed(totalProfit(k))} aus ${sessionsOf(k).length} Sessions
-        · ${signed(txnsOf(k).reduce((a, t) => a + num(t.amount), 0))} Ein-/Auszahlungen</div>
-    </div>
-    <div class="sec-title">Ein-/Auszahlung buchen</div>
-    <div class="form-grid two" style="margin-bottom:10px">
-      <label>Betrag (€)<input id="tx_amt" type="number" inputmode="decimal" step="any" placeholder="200"></label>
-      <label>Notiz<input id="tx_note" placeholder="Einzahlung"></label>
-    </div>
-    <div class="btn-row" style="margin-bottom:18px">
-      <button class="btn" id="txIn">＋ Einzahlung</button>
-      <button class="btn" id="txOut">− Auszahlung</button>
-    </div>
-    <div class="sec-title">Buchungen</div>
-    <div class="bd">${list.length ? list.map((t) => `<div class="bd-row">
+  const now = bankroll(k);
+  openSheet(TYPES[k].label + ' Bankroll', `
+    ${segPick('tx_dir', [['in', 'Einzahlung'], ['out', 'Auszahlung']], 'in')}
+    ${amtPick('tx_amt', 100, { presets: [[50, ''], [100, ''], [200, ''], [500, '']] })}
+    <div class="r4-lbl">Grund</div>
+    <div class="chippick flow" id="tx_why">${TX_REASONS.map((r) =>
+      `<button type="button" data-why="${esc(r)}"${r === TX_DEFAULT.in ? ' class="on"' : ''}>${esc(r)}</button>`).join('')}</div>
+
+    <div class="r4-lbl">Buchungen</div>
+    <p class="r4-note" style="margin-top:0">Jetzt ${money(now)}: ${signed(totalProfit(k))} aus ${plural(sessionsOf(k).length, 'Session', 'Sessions')},
+      ${signed(txnsOf(k).reduce((a, t) => a + num(t.amount), 0))} aus Ein- und Auszahlungen.</p>
+    <div class="bd r4-rows">${list.length ? list.map((t) => `<div class="bd-row">
         <span>${esc(t.note || 'Buchung')}</span>
         <span class="c">${fmtDate(t.date)}</span>
         <span class="v ${cls(num(t.amount))}">${signed(num(t.amount))}
-          <button class="link" data-txdel="${t.id}" style="padding:0 0 0 8px">✕</button></span>
+          <button class="link" data-txdel="${t.id}" style="padding:6px 4px 6px 12px" aria-label="Buchung löschen">✕</button></span>
       </div>`).join('') : '<div class="empty" style="padding:14px">Keine Buchungen</div>'}</div>
-  `, null);
+  `, () => {
+    const a = amtValue('tx_amt'), out = segVal('tx_dir') === 'out';
+    if (!a) { toast('Betrag fehlt'); return; }
+    const why = $('#tx_why button.on');
+    db.txns.push({ id: uid(), type: k, date: new Date().toISOString(), amount: (out ? -1 : 1) * Math.abs(a),
+      note: why ? why.dataset.why : (out ? 'Auszahlung' : 'Einzahlung') });
+    save(); openBankroll(k); render(); toast(out ? 'Auszahlung gebucht' : 'Einzahlung gebucht');
+  }, '100 € einzahlen');
   sheetKind = 'bankroll:' + k;
 
-  const book = (sign) => {
-    const a = num($('#tx_amt').value);
-    if (!a) { toast('Betrag fehlt'); return; }
-    db.txns.push({ id: uid(), type: k, date: new Date().toISOString(), amount: sign * Math.abs(a), note: $('#tx_note').value.trim() });
-    save(); openBankroll(k); render(); toast('Gebucht');
+  // Hauptknopf und Zeile unter dem Betrag nennen vorher, was passiert.
+  const refresh = () => {
+    const v = amtValue('tx_amt'), out = segVal('tx_dir') === 'out';
+    $('#sheetSave').textContent = v ? `${money(v)} ${out ? 'auszahlen' : 'einzahlen'}` : (out ? 'Auszahlen' : 'Einzahlen');
   };
-  $('#txIn').onclick = () => book(1);
-  $('#txOut').onclick = () => book(-1);
+  wireAmt('tx_amt', (v) => `Bankroll danach ${money(now + (segVal('tx_dir') === 'out' ? -v : v))}`, refresh);
+  wireSeg('tx_dir', (dir) => {
+    // Der vorgewählte Grund passt nur zu einer Richtung, also mitwechseln.
+    const on = $('#tx_why button.on'), other = dir === 'out' ? TX_DEFAULT.in : TX_DEFAULT.out;
+    if (!on || on.dataset.why === other) {
+      $$('#tx_why button').forEach((b) => b.classList.toggle('on', b.dataset.why === TX_DEFAULT[dir]));
+    }
+    // Zeile „Bankroll danach“ hängt an der Richtung; amtRefresh gehört zum
+    // Betragswähler, der gerade umgebaut wird, deshalb nur falls vorhanden.
+    if (typeof amtRefresh === 'function') amtRefresh('tx_amt'); else refresh();
+  });
+  $('#tx_why').onclick = (e) => {
+    const b = e.target.closest('[data-why]'); if (!b) return;
+    const was = b.classList.contains('on');
+    $$('#tx_why button').forEach((x) => x.classList.remove('on'));
+    if (!was) b.classList.add('on');
+  };
+  refresh();
   $('#sheetBody').onclick = (e) => {
     const b = e.target.closest('[data-txdel]'); if (!b) return;
-    db.txns = db.txns.filter((t) => t.id !== b.dataset.txdel);
-    save(); openBankroll(k); render();
+    // Ein Tipp auf das kleine ✕ passiert leicht aus Versehen — und weg wäre
+    // die Buchung ohne Rückweg. Deshalb wie bei Sessions erst nachfragen.
+    const t = db.txns.find((x) => x.id === b.dataset.txdel); if (!t) return;
+    askSheet('Buchung löschen', `${signed(num(t.amount))}, ${t.note || 'Buchung'}, ${fmtDate(t.date)}`, 'Löschen', () => {
+      db.txns = db.txns.filter((x) => x.id !== t.id);
+      save(); openBankroll(k); render(); toast('Buchung gelöscht');
+    }, () => openBankroll(k), true);
   };
 }
 
@@ -2807,9 +4224,9 @@ function openStartBankroll(first) {
       in den Einstellungen ändern.</p>
     <label>Stichtag<input id="sb_date" type="datetime-local" value="${localISO(d0)}"></label>
     <div class="form-grid" style="margin-top:12px">
-      ${TYPE_KEYS.map((k) => `<label>${TYPES[k].em} ${TYPES[k].label} (€)
-        <input id="sb_${k}" type="number" inputmode="decimal" step="any" placeholder="0"
-          value="${startTxn(k) ? num(startTxn(k).amount) : ''}"></label>`).join('')}
+      ${TYPE_KEYS.map((k) => `<label>${TYPES[k].label} (€)
+        <input id="sb_${k}" type="text" inputmode="decimal" autocomplete="off" placeholder="0"
+          value="${startTxn(k) ? commaNum(num(startTxn(k).amount)) : ''}"></label>`).join('')}
     </div>
     <div class="hint" style="margin-top:10px">Leer lassen heißt: bei null anfangen.<br>
       Alles bleibt auf diesem Gerät — kein Konto, keine Cloud, niemand sieht Deine Zahlen.</div>
@@ -2872,11 +4289,12 @@ function openSettings() {
     <p class="hint" style="margin:8px 0 12px">Womit „Neue Session“ vorbelegt ist. Ändern
       kannst Du es dort natürlich weiterhin bei jeder Session.</p>
     <div class="form-grid" style="margin-bottom:18px">
-      <label>Bereich
-        <select id="setDefType">${TYPE_KEYS.map((k) =>
-          `<option value="${k}"${db.defaults.type === k ? ' selected' : ''}>${TYPES[k].em} ${esc(TYPES[k].label)}</option>`).join('')}</select>
-      </label>
+      ${segField('setDefType', 'Bereich', TYPE_KEYS.map((k) => [k, TYPES[k].label]), db.defaults.type)}
       ${pickField('setDefStakes', 'Stakes (Cash Game)', knownStakes(), db.defaults.stakes, 'Andere Stakes')}
+      <label>Buy-in Cash Game (€)<input id="setDefBuyin" type="text" inputmode="decimal" autocomplete="off"
+        value="${esc(commaNum(db.defaults.buyin))}" placeholder="20"></label>
+      ${segField('setDefEvery', 'Stack-Abfrage bei Live-Sessions',
+        [[0, 'Aus'], [30, 'Alle 30 Min.'], [60, 'Stündlich']], db.defaults.stackEvery)}
       ${TYPE_KEYS.map((k) => pickField('setDefLoc_' + k, 'Ort — ' + TYPES[k].label,
         knownLocations(k), db.defaults.location[k], 'Neuer Ort')).join('')}
     </div>
@@ -2885,7 +4303,7 @@ function openSettings() {
     <p class="hint" style="margin:8px 0 12px">Benenne die Typen so, wie Du sie im Kopf hast.
       Bereits vergebene Einschätzungen bleiben dabei erhalten.</p>
     <div class="form-grid" style="margin-bottom:10px">
-      ${P_STYLE_KEYS.map((k) => `<label>${P_STYLES[k].em} <span class="muted">(${esc(P_STYLES[k].label)})</span>
+      ${P_STYLE_KEYS.map((k) => `<label><span class="muted">(${esc(P_STYLES[k].label)})</span>
         <input id="setStyle_${k}" value="${esc(styleLabel(k))}" placeholder="${esc(P_STYLES[k].label)}" autocomplete="off"></label>`).join('')}
     </div>
     <button class="btn btn-block" id="btnStyleReset" style="margin-bottom:18px">Namen zurücksetzen</button>
@@ -2897,7 +4315,7 @@ function openSettings() {
     <p class="hint" style="margin:0 0 12px">Ein-/Auszahlung außerhalb einer Session buchen
       (z.B. Nachschuss oder Entnahme) — je Bereich.</p>
     <div class="btn-row" id="rollSettingsRow" style="margin-bottom:18px">
-      ${TYPE_KEYS.map((k) => `<button class="btn" data-roll="${k}">${TYPES[k].em} ${esc(TYPES[k].label)}</button>`).join('')}
+      ${TYPE_KEYS.map((k) => `<button class="btn" data-roll="${k}">${esc(TYPES[k].label)}</button>`).join('')}
     </div>
     <div class="divider" style="margin:18px 0"></div>
     <div class="sec-title">Datensicherung</div>
@@ -2941,9 +4359,11 @@ function openSettings() {
     db.tags = split('#setTags');
     db.playerTags = split('#setPlayerTags');
 
-    db.defaults.type = $('#setDefType').value;
+    db.defaults.type = readPick('setDefType') || db.defaults.type;
     db.defaults.stakes = readPick('setDefStakes');
     rememberStakes(db.defaults.stakes);
+    if (num($('#setDefBuyin').value) > 0) db.defaults.buyin = num($('#setDefBuyin').value);
+    db.defaults.stackEvery = Number(readPick('setDefEvery')) || 0;
     TYPE_KEYS.forEach((k) => {
       const loc = readPick('setDefLoc_' + k);
       db.defaults.location[k] = loc;
@@ -2964,6 +4384,8 @@ function openSettings() {
 
   TYPE_KEYS.forEach((k) => wirePick('setDefLoc_' + k));
   wirePick('setDefStakes');
+  wireSegField('setDefType');
+  wireSegField('setDefEvery');
   $('#btnStyleReset').onclick = () => {
     P_STYLE_KEYS.forEach((k) => { $('#setStyle_' + k).value = P_STYLES[k].label; });
     toast('Namen zurückgesetzt — noch sichern');
@@ -3535,9 +4957,13 @@ function wireBack() {
 
     if (wrIsOpen()) { closeWrapped(); pushGuard(); return; }
     if (!$('#cardPicker').classList.contains('hidden')) { closeCardPicker(); pushGuard(); return; }
-    // Über den Abbrechen-Knopf, nicht über closeSheet: verschachtelte Sheets
-    // haben dort ihren Rückweg zum vorherigen Sheet hinterlegt.
-    if (!$('#sheet').classList.contains('hidden')) { $('#sheetCancel').click(); pushGuard(); return; }
+    // Erst der Zurück-Pfeil (voriger Schritt), sonst das X: verschachtelte
+    // Sheets haben dort ihren Rückweg zum vorherigen Sheet hinterlegt.
+    if (!$('#sheet').classList.contains('hidden')) {
+      const bk = $('#sheetBack');
+      (bk.classList.contains('hidden') ? $('#sheetCancel') : bk).click();
+      pushGuard(); return;
+    }
     if (view !== 'home') { nav('home'); pushGuard(); return; }
 
     leaveHint(db.live
@@ -3643,11 +5069,13 @@ function restoreSheet(sh) {
   });
   // Eigene Werte („＋ Neuer Ort" …) brauchen ihr aufgeklapptes Textfeld wieder.
   $$('.pick-new', body).forEach((inp) => {
-    const sel = $('#' + inp.id + '_sel', body), box = $('#' + inp.id + '_box', body);
+    const box = $('#' + inp.id + '_box', body);
     const on = box && $('button.on', box);
-    const neu = sel ? sel.value === '__new' : !!(on && on.dataset.val === '__new');
+    const neu = !!(on && on.dataset.val === '__new');
     inp.classList.toggle('hidden', !neu);
   });
+  // Betragswähler zeigen nach dem Eintragen der Rohwerte wieder den Betrag.
+  amtRefreshAll();
   body.scrollTop = sh.top || 0;
   return true;
 }
@@ -3699,11 +5127,22 @@ applyTheme(db.theme);
 wire();
 wireBack();
 renderSlots();
+/* App-Shortcuts aus dem Manifest (langer Druck aufs Icon): ?aktion=neu
+   öffnet sofort die Erfassung, ?ansicht=… springt in einen Tab. Danach wird
+   die Adresse bereinigt, sonst landet ein Neuladen wieder im Shortcut. */
+const shortcut = new URLSearchParams(location.search);
+if (shortcut.has('aktion') || shortcut.has('ansicht')) {
+  try { history.replaceState(history.state, '', location.pathname); } catch (e) { /* egal */ }
+  sessionStorage.removeItem(RESUME_KEY);
+}
 const resume = readResume();
 applyResume(resume);
-nav(resume && TITLES[resume.view] ? resume.view : 'home');
+const startView = TITLES[shortcut.get('ansicht')] ? shortcut.get('ansicht') : null;
+nav(startView || (resume && TITLES[resume.view] ? resume.view : 'home'));
 if (resume) window.scrollTo(0, resume.scroll || 0);
-if (!(resume && restoreSheet(resume.sheet))) {
+if (shortcut.get('aktion') === 'neu' && (db.setup || db.sessions.length || db.txns.length)) {
+  db.live ? openLive() : newSession();
+} else if (!(resume && restoreSheet(resume.sheet))) {
   // Nach einem Neuladen mit zugeklapptem Sheet bleibt es zu — auch die
   // laufende Session springt dann nicht von selbst wieder auf.
   if (db.live && !resume) openLive();

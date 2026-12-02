@@ -36,6 +36,14 @@
   --tab-radius:0px;
   --tabbar-blur:16px;
 
+  /* Rotes X und Hauptknopf: Schrift auf --down, heller Rand des Verlaufs.
+     Bewusst themenunabhängig, der Rest kommt aus --accent und --down. */
+  --on-down:#ffffff;
+  --cta-hi:color-mix(in srgb,var(--accent) 72%,#ffffff);
+  /* Chips im Betragswähler: wie echte Casinochips, in jedem Theme gleich */
+  --chip-0:#2f6fd6; --chip-1:#c9363f; --chip-2:#2d8a4e; --chip-3:#23262e; --chip-edge:#f4f1e8;
+  --felt:color-mix(in srgb,var(--up) 26%,var(--surface));
+
   /* Bewegung */
   --ease:cubic-bezier(.2,.8,.2,1);
   --fast:.14s; --mid:.22s;
@@ -498,6 +506,9 @@
 
 /* ── 3. Basis ───────────────────────────────────────────────── */
 *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+/* Doppeltipp zoomt nicht (wie in nativen Apps), Zwei-Finger-Zoom bleibt
+   für die Barrierefreiheit erlaubt. */
+html{touch-action:manipulation}
 html,body{margin:0;padding:0}
 body{
   background:var(--bg); color:var(--text);
@@ -506,7 +517,11 @@ body{
   overscroll-behavior-y:none;
   -webkit-font-smoothing:antialiased;
   text-rendering:optimizeLegibility;
+  /* Langes Drücken markiert in einer App keinen Text und öffnet kein
+     Kontextmenü. Eingabefelder und Notizen bleiben markierbar. */
+  -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
 }
+input,textarea,select,[contenteditable],.selectable{-webkit-user-select:text;user-select:text}
 h1,h2,h3{margin:0;font-weight:650}
 h1{font-family:var(--font-display);font-size:20px;letter-spacing:-.01em}
 h2{
@@ -536,7 +551,7 @@ button:focus:not(:focus-visible){outline:none}
   background:var(--bg);
 }
 .icon-btn{
-  background:none;border:0;color:var(--muted);padding:7px;display:flex;
+  background:none;border:0;color:var(--muted);padding:11px;margin:-4px -11px -4px 0;display:flex;
   border-radius:var(--r-sm);transition:background var(--fast),color var(--fast);
 }
 .icon-btn:active{background:var(--surface-2);color:var(--text)}
@@ -560,7 +575,9 @@ button:focus:not(:focus-visible){outline:none}
 
 /* ── Layout ─────────────────────────────────────────────────── */
 main{padding:0 var(--pad) 28px}
-.view{display:flex;flex-direction:column;gap:14px}
+.view{display:flex;flex-direction:column;gap:14px;animation:viewIn .16s ease-out}
+/* Tabwechsel blendet weich über statt hart umzuspringen (Android: fade through). */
+@keyframes viewIn{from{opacity:0;transform:translateY(4px)}}
 
 .card{
   background:var(--surface); border:1px solid var(--line);
@@ -569,8 +586,10 @@ main{padding:0 var(--pad) 28px}
 .card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:13px}
 .link{
   background:none;border:0;color:var(--accent);padding:4px 2px;font-size:13px;
-  font-weight:550;border-radius:var(--r-xs);
+  font-weight:550;border-radius:var(--r-xs);position:relative;
 }
+/* Trefferfläche auf 44 px vergrößern, ohne das Layout zu verschieben. */
+.link::after{content:'';position:absolute;inset:-9px -8px}
 .link:active{opacity:.6}
 .link.strong{font-weight:680}
 
@@ -597,6 +616,8 @@ main{padding:0 var(--pad) 28px}
   font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .roll-val{font-size:17px;font-weight:650;margin-top:4px;letter-spacing:-.015em}
+.roll[data-roll-open]{cursor:pointer;transition:transform var(--fast) var(--ease)}
+.roll[data-roll-open]:active{transform:scale(.97)}
 .roll-delta{font-size:11.5px;margin-top:2px;font-variant-numeric:tabular-nums}
 
 /* ── Segmented control ──────────────────────────────────────── */
@@ -604,9 +625,11 @@ main{padding:0 var(--pad) 28px}
 .seg.wide{width:100%}
 .seg button{
   flex:1;background:none;border:0;padding:7px 8px;border-radius:calc(var(--r-sm) - 3px);
+  min-height:38px;position:relative;
   font-size:12.5px;font-weight:550;color:var(--muted);white-space:nowrap;
   transition:color var(--fast),background var(--fast);
 }
+.seg button::after{content:'';position:absolute;inset:-3px -1px}
 .seg button.on{background:var(--seg-thumb);color:var(--text);font-weight:650;box-shadow:var(--shadow-1)}
 
 /* ── Chart ──────────────────────────────────────────────────── */
@@ -687,7 +710,7 @@ main{padding:0 var(--pad) 28px}
 .tabbar button{
   position:relative;background:none;border:0;color:var(--muted);
   display:flex;flex-direction:column;align-items:center;gap:4px;
-  padding:8px 0;font-size:10px;font-weight:600;letter-spacing:.015em;
+  padding:8px 0;font-size:11px;font-weight:600;letter-spacing:0;
   transition:color var(--fast);
 }
 .tabbar button svg{width:26px;height:26px;position:relative;z-index:1;
@@ -697,8 +720,10 @@ main{padding:0 var(--pad) 28px}
 .tabbar button.on{color:var(--accent)}
 
 .fab-tab{color:var(--fab-ink) !important}
-.fab-tab svg{
-  width:32px;height:32px;padding:6px;border-radius:50%;
+/* .tabbar davor: sonst gewinnt `.tabbar button svg` (26 px) und der
+   wichtigste Knopf der App schrumpft auf einen Punkt. */
+.tabbar .fab-tab svg{
+  width:44px;height:44px;padding:10px;border-radius:50%;
   background:var(--fab-bg);box-shadow:var(--fab-shadow);
 }
 
@@ -781,11 +806,15 @@ main{padding:0 var(--pad) 28px}
 @keyframes slide{from{transform:translateY(100%)}}
 .sheet-grip{width:38px;height:4px;border-radius:2px;background:var(--grip);margin:9px auto 2px;flex:none}
 .sheet-head{
-  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  /* Drei Spalten: der Titel steht mittig, auch wenn rechts kein Knopf ist. */
+  display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;
   padding:8px 14px 12px;border-bottom:1px solid var(--line);flex:none;
 }
-.sheet-head strong{font-family:var(--font-display);font-size:15px;font-weight:650}
-.sheet-body{overflow-y:auto;padding:18px 14px 26px;-webkit-overflow-scrolling:touch}
+.sheet-head strong{font-family:var(--font-display);font-size:15px;font-weight:650;grid-column:2;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:56vw}
+.sheet-head > button:first-child{justify-self:start}
+.sheet-head > button:last-child{justify-self:end;grid-column:3}
+.sheet-body{overflow-y:auto;padding:18px 14px 26px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 
 /* Formulare als ganze Seite: kein abgedunkelter Rand mehr, auf den man
    versehentlich tippt, und kein Griff, der zum Runterwischen einlädt.
@@ -832,6 +861,9 @@ fieldset{border:0;padding:0;margin:0}
   transition:transform var(--fast) var(--ease),opacity var(--fast),background var(--fast);
 }
 .btn:active{transform:scale(.975);opacity:.85}
+/* Kleine Knöpfe behalten ihre Optik, treffen aber auf 44 px Höhe. */
+.btn-sm{position:relative}
+.btn-sm::after{content:'';position:absolute;inset:-6px 0}
 .btn-sm{padding:6px 12px;font-size:12.5px;border-radius:var(--r-xs)}
 .btn-primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .btn-danger{background:none;color:var(--down);border-color:var(--line)}
@@ -854,20 +886,6 @@ fieldset{border:0;padding:0;margin:0}
 .wiz-dot{width:7px;height:7px;border-radius:50%;background:var(--line);transition:background var(--fast)}
 .wiz-dot.on{background:var(--accent);width:18px;border-radius:var(--r-pill)}
 .wiz-dot.done{background:var(--accent-line)}
-.wiz-typepick{grid-template-columns:1fr;gap:10px;margin-top:4px}
-.wiz-typepick button{flex-direction:row;justify-content:flex-start;gap:12px;padding:18px 16px}
-.wiz-typepick .em{font-size:26px;flex:none}
-
-/* Die Frage des Schritts — pro Seite steht genau eine da, deshalb darf sie
-   die Rolle der Überschrift übernehmen. */
-.wiz-q{font-family:var(--font-display);font-size:18.5px;font-weight:650;
-  line-height:1.32;margin:0 2px 16px}
-
-/* Zweizeilige Auswahl (Live / nachträglich) */
-.wiz-opt{display:flex;flex-direction:column;gap:3px;text-align:left;min-width:0}
-.wiz-opt b{font-size:14.5px;font-weight:650}
-.wiz-opt small{font-size:11.5px;color:var(--muted);font-weight:500;line-height:1.4}
-
 /* Auswahl als Chips: ein Tipp genügt, um weiterzukommen */
 .chippick{display:flex;flex-wrap:wrap;gap:8px}
 .chippick button{
@@ -878,24 +896,6 @@ fieldset{border:0;padding:0;margin:0}
 .chippick button:active{transform:scale(.96)}
 .chippick button.on{border-color:var(--accent);background:var(--accent-soft)}
 .chippick .chip-add{color:var(--muted);font-weight:550}
-
-/* Zusammenfassung am Ende — jede Zeile führt zurück zu ihrem Schritt */
-.wiz-sum{display:flex;flex-direction:column;background:var(--surface);
-  border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
-.wiz-sum-row{
-  display:flex;align-items:center;gap:10px;padding:12px 14px;text-align:left;
-  background:none;border-bottom:1px solid var(--line);
-  transition:background var(--fast);
-}
-.wiz-sum-row:last-child{border-bottom:0}
-.wiz-sum-row:active{background:var(--surface-2)}
-.wiz-sum-row .k{flex:none;font-size:12px;color:var(--muted);font-weight:550;min-width:36%}
-.wiz-sum-row .v{flex:1;min-width:0;font-size:14px;font-weight:600;text-align:right;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Nicht „.empty" — das ist schon der Hinweis für leere Listen (s.o.) und
-   brächte hier seine 30px Innenabstand mit. */
-.wiz-sum-row .v.unset{color:var(--muted);font-weight:500}
-.wiz-sum-row .ed{flex:none;font-size:12px;color:var(--muted)}
 
 /* ── Foto-Anhang ────────────────────────────────────────────── */
 .photofield{margin-top:2px}
@@ -908,6 +908,16 @@ fieldset{border:0;padding:0;margin:0}
 /* Eingabefeld, das unter einem Auswahlfeld aufklappt („＋ Neuer Ort") —
    rückt leicht ein, damit es sichtbar zu der Auswahl darüber gehört. */
 .pick-new{margin-top:6px;border-color:var(--accent-line)}
+
+/* Auswahl ohne Klappliste (Einstellungen, Formular): Überschrift wie ein
+   <label>, darunter Chips bzw. Segment-Leiste. */
+.pickfield{display:flex;flex-direction:column;gap:6px}
+.lbl{font-size:12px;color:var(--muted);font-weight:550;letter-spacing:.01em}
+.pickfield .chippick{gap:6px}
+.pickfield .chippick button{padding:10px 14px;font-size:14px;min-height:44px}
+.pickfield .chippick .chip-none{color:var(--muted);font-weight:550}
+.pickfield .chippick .chip-none.on{color:var(--text)}
+.pickfield .seg button{min-height:44px;font-size:13px}
 
 /* Filterleiste über den Auswertungen */
 .filterbar{display:flex;align-items:center;gap:10px;margin:10px 0 2px}
@@ -932,7 +942,7 @@ fieldset{border:0;padding:0;margin:0}
 }
 .notice-t{flex:1;min-width:0;font-size:12.5px;line-height:1.45;color:var(--text-2)}
 .notice .btn{flex:none}
-.notice .link{flex:none;padding:0 2px;font-size:15px}
+.notice .link{flex:none;padding:0 2px;font-size:15px;min-width:28px;min-height:28px}
 
 /* ── Dialoge (Ersatz für confirm/prompt/alert) ──────────────── */
 .dlg-t{margin:0 0 18px;font-size:14px;line-height:1.5;color:var(--text-2)}
@@ -1010,7 +1020,7 @@ fieldset{border:0;padding:0;margin:0}
 .podds b{color:var(--text);font-size:17px;font-weight:680}
 
 /* ── Kartenwähler ───────────────────────────────────────────── */
-.cp-grid{padding:12px;display:grid;grid-template-columns:repeat(13,1fr);gap:4px;overflow-y:auto}
+.cp-grid{padding:12px;display:grid;grid-template-columns:repeat(13,1fr);gap:4px;overflow-y:auto;overscroll-behavior:contain}
 .cp{aspect-ratio:.72;border-radius:var(--r-xs);background:var(--card-face);
   border:1px solid var(--card-edge);
   display:grid;place-items:center;font-size:13px;font-weight:700;line-height:1.05;padding:0}
@@ -1186,6 +1196,9 @@ fieldset{border:0;padding:0;margin:0}
 .pc-dots{position:absolute;left:50%;bottom:0;height:22px;display:flex;transform:translateX(-50%)}
 .pc-dot{width:28px;height:22px;border:0;background:transparent;padding:0;display:grid;place-items:center}
 .pc-dot::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--pc-edge)}
+/* Trefferfläche nach oben und unten auf 44 px; seitlich liegen die Punkte zu dicht. */
+.pc-dot{position:relative}
+.pc-dot::after{content:'';position:absolute;inset:-11px 0}
 .pc-dot-pill{position:absolute;left:4px;top:7.5px;width:20px;height:7px;border-radius:4px;background:var(--pc-ink);
   pointer-events:none;transform:translateX(calc(var(--dp,0) * 28px));
   transition:transform .22s cubic-bezier(.2,.9,.3,1)}
@@ -1295,7 +1308,6 @@ fieldset{border:0;padding:0;margin:0}
 :root[data-theme="playcard"] .list-full .row,
 :root[data-theme="playcard"] .note,
 :root[data-theme="playcard"] .imp-row,
-:root[data-theme="playcard"] .wiz-sum,
 :root[data-theme="playcard"] .notice,
 :root[data-theme="playcard"] .mb-detail{
   background:var(--pc-cardbg);border:1px solid var(--pc-edge);box-shadow:var(--pc-cardshadow);
@@ -1638,3 +1650,698 @@ body.wr-on{overflow:hidden}
 @media(prefers-reduced-motion:reduce){
   .wr-bars .run i{animation-duration:var(--wr-ms,7s) !important}
 }
+
+/* ── Session-Assistent: Beleg ───────────────────────────────────
+   Eine Frage pro Seite, darunter die Antwort wie auf einem Kassenbeleg:
+   der Hauptbetrag groß auf einer Linie, Nebenwerte als Belegzeilen,
+   am Ende der ganze Beleg mit dem Saldo. Nur Tokens, damit es in jedem
+   Design und Farbschema trägt. Steht am Dateiende, weil die Designs
+   `input` mit gleicher Spezifität umfärben (Spielkarte: Papierfläche). */
+:root[data-theme="playcard"]{--wz-q-weight:400}   /* DM Serif hat nur einen Schnitt */
+
+.wz{display:flex;flex-direction:column}
+
+/* Fortschritt: Zähler und eine Linie */
+.wz-prog{display:flex;align-items:center;gap:12px;margin:0 0 22px}
+.wz-prog-n{flex:none;font-family:var(--font-num);font-size:13px;color:var(--muted);
+  font-variant-numeric:tabular-nums}
+.wz-prog-n b{color:var(--text);font-weight:700}
+.wz-prog-bar{flex:1;height:2px;background:var(--line);position:relative;overflow:hidden;border-radius:1px}
+.wz-prog-bar i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);
+  transition:width .36s var(--ease)}
+
+/* Die Frage trägt die Seite */
+.wz-q{font-family:var(--font-display);font-size:27px;line-height:1.14;
+  font-weight:var(--wz-q-weight,680);letter-spacing:-.012em;color:var(--text);
+  margin:0 0 26px;text-wrap:balance}
+
+.wz-note{font-size:13.5px;line-height:1.5;color:var(--muted);margin:12px 0 0;max-width:46ch}
+
+/* Weiter: unter dem Feld statt oben rechts */
+.wz .wz-go{margin-top:28px;min-height:52px;font-size:16px;border-radius:var(--r-sm)}
+
+/* Auswahl (Art, Erfassung): große Zeilen statt Kacheln mit Emoji */
+.wz-opts{display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.wz-opt{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:5px;
+  min-height:76px;padding:18px 8px 18px 18px;text-align:left;background:none;
+  border:0;border-bottom:1px solid var(--line);color:var(--text);
+  transition:background var(--fast)}
+.wz-opt:active{background:var(--surface-2)}
+.wz-opt-t{font-family:var(--font-display);font-size:22px;line-height:1.15;
+  font-weight:var(--wz-q-weight,650)}
+.wz-opt-n{font-size:14px;line-height:1.4;color:var(--muted)}
+/* Vorauswahl: Strich am Rand, wie die Markierung am Belegrand */
+.wz-opt::before{content:'';position:absolute;left:0;top:18px;bottom:18px;width:3px;
+  border-radius:2px;background:transparent}
+.wz-opt.on::before{background:var(--accent)}
+
+/* Chips: Kacheln für kurze Werte, Liste für Namen */
+.wz .chippick.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.wz .chippick.tiles.narrow{grid-template-columns:repeat(4,minmax(0,1fr))}
+.wz .chippick.tiles button{
+  min-height:58px;padding:8px 4px;border:1px solid var(--line);border-radius:var(--r-sm);
+  background:var(--surface);font-family:var(--font-num);font-size:18px;font-weight:600;
+  font-variant-numeric:tabular-nums;letter-spacing:-.01em;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.wz .chippick.tiles button.on{border-color:var(--accent);background:var(--accent-soft);
+  box-shadow:inset 0 0 0 1px var(--accent)}
+.wz .chippick.tiles .chip-add{grid-column:1/-1;min-height:50px;font-family:var(--font-ui);
+  font-size:15px;font-weight:550;color:var(--text-2);background:none;border-style:dashed}
+
+.wz .chippick.rows{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--line)}
+.wz .chippick.rows button{
+  position:relative;min-height:56px;padding:14px 8px 14px 18px;border:0;border-radius:0;
+  border-bottom:1px solid var(--line);background:none;text-align:left;font-size:17px;
+  font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wz .chippick.rows button:active{transform:none;background:var(--surface-2)}
+.wz .chippick.rows button::before{content:'';position:absolute;left:0;top:14px;bottom:14px;
+  width:3px;border-radius:2px;background:transparent}
+.wz .chippick.rows button.on{background:none;font-weight:700}
+.wz .chippick.rows button.on::before{background:var(--accent)}
+.wz .chippick.rows .chip-add{color:var(--text-2)}
+.wz .pick-new{margin-top:14px}
+
+/* Hauptbetrag: groß auf einer Linie, kein Kasten */
+.wz-amount{display:block;margin:0;font-size:14px;font-weight:550;color:var(--muted);letter-spacing:0}
+.wz-amount-l{display:block;margin-bottom:2px}
+.wz-amount-row{display:flex;align-items:baseline;gap:10px;
+  border-bottom:2px solid var(--line);transition:border-color var(--fast)}
+.wz-amount-row:focus-within{border-color:var(--accent)}
+.wz .wz-amount input{
+  flex:1;min-width:0;width:auto;padding:2px 0 8px;border:0;border-radius:0;background:none;
+  box-shadow:none;font-family:var(--font-num);font-size:52px;line-height:1.1;font-weight:650;
+  font-variant-numeric:tabular-nums;letter-spacing:-.025em;color:var(--text)}
+.wz .wz-amount input:focus{box-shadow:none}
+.wz .wz-in::placeholder{color:color-mix(in srgb,var(--muted) 55%,transparent)}
+.wz-amount .wz-unit{font-size:26px}
+.wz-unit{flex:none;font-family:var(--font-num);color:var(--muted);font-weight:500}
+
+/* Belegzeilen: Bezeichnung links, Wert rechts, gestrichelt getrennt */
+.wz-lines{display:flex;flex-direction:column;border-top:1px dashed var(--line);margin-top:22px}
+.wz-lines-top{margin:0 0 26px}
+.wz-line{display:flex;flex-direction:row;align-items:center;gap:8px;min-height:58px;
+  border-bottom:1px dashed var(--line);font-size:15.5px;font-weight:500;color:var(--text-2);letter-spacing:0}
+.wz-line-l{flex:1;min-width:0}
+.wz .wz-line input{
+  flex:none;width:5.2ch;padding:8px 2px;border:0;border-radius:0;background:none;box-shadow:none;
+  text-align:right;font-family:var(--font-num);font-size:22px;font-weight:650;
+  font-variant-numeric:tabular-nums;color:var(--text)}
+.wz .wz-line input:focus{box-shadow:inset 0 -2px 0 var(--accent)}
+.wz .wz-line input.wz-short{width:3.2ch}
+.wz .wz-line input.wz-date{width:auto;max-width:62%;font-family:var(--font-ui);font-size:16px;font-weight:600}
+.wz-line .wz-unit{font-size:15px;min-width:1.6ch}
+
+/* Vorzeichen beim Casino-Ergebnis */
+.wz .wz-sign{margin-bottom:26px}
+.wz .wz-sign button{min-height:44px;font-size:15px}
+
+/* Gegner, Tags, Notizen: die Frage sagt schon, worum es geht */
+.wz-opp > .sec-title{display:none}
+.wz .sec-title{text-transform:none;letter-spacing:0;font-size:14px;font-weight:600;
+  color:var(--text-2);margin:22px 0 10px}
+.wz > .sec-title:first-of-type{margin-top:0}
+.wz .tagbox{gap:8px}
+.wz .tag{padding:10px 14px;font-size:14.5px;border-radius:var(--r-sm);min-height:42px}
+.wz .addrow{margin-top:14px}
+.wz-notes{margin-top:22px;font-size:14px;font-weight:600;color:var(--text-2);letter-spacing:0}
+
+/* Zusammenfassung: der Beleg. Unterkante gezackt wie abgerissen. */
+.wz-bill{display:flex;flex-direction:column;padding:4px 18px 22px;background:var(--surface);
+  border:1px solid var(--line);border-bottom:0;border-radius:var(--r-sm) var(--r-sm) 0 0;
+  -webkit-mask:conic-gradient(from -45deg at bottom,transparent,black 1deg 89deg,transparent 90deg) 50%/14px 100%;
+  mask:conic-gradient(from -45deg at bottom,transparent,black 1deg 89deg,transparent 90deg) 50%/14px 100%}
+.wz-bill-row{display:flex;align-items:baseline;gap:14px;width:100%;min-height:46px;padding:12px 0;
+  background:none;border:0;border-bottom:1px dashed var(--line);text-align:left;color:var(--text)}
+.wz-bill-row:active{background:var(--surface-2)}
+.wz-bill-row .k{flex:none;max-width:48%;font-size:14px;color:var(--muted)}
+.wz-bill-row .v{flex:1;min-width:0;text-align:right;font-family:var(--font-num);font-size:15.5px;
+  font-weight:600;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wz-bill-row .v.unset{color:var(--muted);font-weight:400;font-family:var(--font-ui)}
+.wz-bill-total{display:flex;align-items:baseline;justify-content:space-between;gap:14px;
+  margin-top:-1px;padding:16px 0 4px;border-top:3px double var(--text)}
+.wz-bill-total .k{font-size:15px;font-weight:650;color:var(--text)}
+.wz-bill-total .v{font-family:var(--font-num);font-size:32px;line-height:1.1;font-weight:700;
+  font-variant-numeric:tabular-nums;letter-spacing:-.02em;white-space:nowrap}
+
+@media(prefers-reduced-motion:reduce){
+  .wz-prog-bar i{transition:none}
+}
+
+/* ── Dialoge: rotes X, Zurück-Pfeil, Hauptknopf unten ─────────────
+   Jeder Dialog füllt den Bildschirm. Oben links der Zurück-Pfeil (nur
+   wenn es einen vorigen Schritt gibt), oben rechts das rote X, unten der
+   Hauptknopf als Blickfang. Alles andere bleibt flach. */
+.sheet-head{min-height:60px}
+.sh-x,.sh-back{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;padding:0;flex:none}
+.sh-x{background:var(--down);border:0;color:var(--on-down);
+  box-shadow:0 3px 10px color-mix(in srgb,var(--down) 35%,transparent)}
+.sh-back{background:var(--surface-2);border:1px solid var(--line);color:var(--text)}
+.sh-x svg,.sh-back svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.8;
+  stroke-linecap:round;stroke-linejoin:round}
+.sh-x:active,.sh-back:active{transform:scale(.94)}
+.sheet-head > .sh-x{grid-column:3;justify-self:end}
+.sheet-foot{flex:none;padding:12px 14px 14px;background:var(--bg-elev);
+  border-top:1px solid var(--line)}
+.sheet.full .sheet-foot{padding-left:max(14px, calc((100% - 560px) / 2));
+  padding-right:max(14px, calc((100% - 560px) / 2))}
+
+.cta{width:100%;min-height:58px;border:0;border-radius:var(--r);
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  font-family:var(--font-ui);font-size:17px;font-weight:750;letter-spacing:.01em;
+  color:var(--on-accent);background:linear-gradient(180deg,var(--cta-hi),var(--accent));
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 18%,transparent),
+             0 10px 24px color-mix(in srgb,var(--accent) 38%,transparent);
+  transition:transform var(--fast) var(--ease)}
+.cta:active{transform:scale(.98)}
+.cta svg{width:24px;height:24px;fill:currentColor}
+.cta.xl{min-height:76px;font-size:20px;border-radius:var(--r-lg)}
+.cta.danger{color:var(--on-down);background:var(--down);
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--down) 18%,transparent),
+             0 10px 24px color-mix(in srgb,var(--down) 32%,transparent)}
+
+/* Rückfragen: der Satz in der Mitte, die Entscheidung unten */
+.ask{min-height:100%;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 8px}
+.ask-t{margin:0;font-size:19px;line-height:1.5;color:var(--text);max-width:32ch;text-wrap:balance}
+
+/* ── Assistent: Abschnitte, Knopfreihen, Vorlagen ──────────────── */
+.wz-sec{font-size:14px;font-weight:600;color:var(--text-2);margin:24px 0 10px}
+.wz-q + .wz-sec{margin-top:0}
+.wz-seg{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));gap:8px}
+.wz-seg button{min-height:50px;padding:6px 3px;line-height:1.2;border:1px solid var(--line);border-radius:var(--r-sm);
+  background:var(--surface);font-family:var(--font-num);font-size:15.5px;font-weight:600;
+  font-variant-numeric:tabular-nums;color:var(--text)}
+.wz-seg button.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
+#f_players{grid-template-columns:repeat(9,minmax(0,1fr));gap:5px}
+#f_day,#f_ago{grid-template-columns:repeat(4,minmax(0,1fr))}
+#f_day button,#f_ago button{font-family:var(--font-ui);font-size:13.5px}
+#f_players button{min-height:48px;padding:0}
+.wz-date-in{margin-top:10px}
+
+.tpl-list{display:flex;flex-direction:column;gap:8px}
+.tpl-row{display:flex;align-items:center;gap:12px;width:100%;min-height:72px;padding:12px 12px 12px 16px;
+  text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);color:var(--text)}
+.tpl-row.first{border-color:var(--accent-line);background:var(--accent-soft)}
+.tpl-row:active{transform:scale(.99)}
+.tpl-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.tpl-tx b{font-family:var(--font-display);font-size:17px;font-weight:var(--wz-q-weight,650);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tpl-tx small{font-size:13px;color:var(--muted);line-height:1.35}
+.tpl-go{flex:none;width:50px;height:50px;border-radius:50%;display:grid;place-items:center;
+  color:var(--on-accent);background:linear-gradient(180deg,var(--cta-hi),var(--accent));
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 18%,transparent),
+             0 6px 16px color-mix(in srgb,var(--accent) 38%,transparent)}
+.tpl-go svg{width:22px;height:22px;fill:currentColor;margin-left:3px}
+.tpl-edit{min-height:64px;flex-wrap:wrap}
+.tpl-edit .btn{flex:none}
+.wz-manage{display:block;margin:10px 0 0 auto;font-size:14px}
+.wz-opts + .wz-sec{margin-top:26px}
+
+/* ── Betragswähler ─────────────────────────────────────────────── */
+.amt{display:flex;flex-direction:column}
+.amt-l{font-size:14px;color:var(--muted);font-weight:550}
+.amt-v{font-family:var(--font-num);font-size:52px;line-height:1.1;font-weight:650;
+  font-variant-numeric:tabular-nums;letter-spacing:-.025em;color:var(--text);
+  padding:2px 0 8px;border-bottom:2px solid var(--line)}
+.amt-v.down{color:var(--down)} .amt-v.up{color:var(--up)}
+.amt-sub{font-size:14px;color:var(--text-2);margin-top:10px;font-family:var(--font-num);
+  font-variant-numeric:tabular-nums}
+.amt-pre{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:20px}
+.amt-pre button{min-height:60px;padding:6px 2px;border:1px solid var(--line);border-radius:var(--r-sm);
+  background:var(--surface);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--text)}
+.amt-pre b{font-family:var(--font-num);font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.amt-pre small{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.amt-pre button.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.amt-step{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+.amt-step button{min-height:52px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);
+  font-family:var(--font-num);font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+.amt-step button.m{color:var(--down)} .amt-step button.p{color:var(--up)}
+.amt-step button:active,.amt-pre button:active{transform:scale(.96)}
+.amt-chips{display:flex;justify-content:space-between;gap:8px;margin-top:16px;padding:0 4px}
+.pchip{width:58px;height:58px;border-radius:50%;border:0;padding:0;position:relative;display:grid;place-items:center;
+  background:repeating-conic-gradient(var(--c) 0 22.5deg,var(--chip-edge) 22.5deg 45deg);
+  box-shadow:0 3px 0 color-mix(in srgb,var(--text) 25%,transparent)}
+.pchip::before{content:'';position:absolute;inset:9px;border-radius:50%;background:var(--c);
+  border:2px dashed color-mix(in srgb,var(--chip-edge) 60%,transparent)}
+.pchip span{position:relative;color:var(--chip-edge);font-family:var(--font-num);font-weight:800;font-size:14px}
+.pchip:active{transform:translateY(2px);box-shadow:none}
+.pchip-0{--c:var(--chip-0)} .pchip-1{--c:var(--chip-1)} .pchip-2{--c:var(--chip-2)} .pchip-3{--c:var(--chip-3)}
+.amt-in{margin-top:14px}
+.amt-kbd{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:16px;min-height:44px;
+  background:none;border:0;color:var(--muted);font-size:13.5px}
+.amt-kbd svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* Zähler: − Wert + */
+.cnt{display:flex;align-items:center;justify-content:center;gap:18px}
+.cnt > button{width:60px;height:60px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);
+  font-size:26px;font-weight:600;color:var(--text);flex:none}
+.cnt > button:active{transform:scale(.94)}
+.cnt-v{min-width:110px;text-align:center;font-family:var(--font-num);font-size:48px;font-weight:700;
+  font-variant-numeric:tabular-nums;line-height:1.05}
+.cnt-v small{display:block;font-size:14px;color:var(--muted);font-weight:550;margin-top:4px}
+.cnt-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;justify-content:center}
+.cnt-chips:empty{display:none}
+.cnt-chips button{min-width:52px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r-sm);
+  background:var(--surface);font-family:var(--font-num);font-weight:600}
+.cnt-chips button.on{border-color:var(--accent);background:var(--accent-soft)}
+
+/* Turnier-Buy-in als Belegzeilen mit ±-Knöpfen */
+.ln-btn{flex:none;min-width:44px;min-height:44px;border:1px solid var(--line);border-radius:var(--r-xs);
+  background:var(--surface-2);font-family:var(--font-num);font-weight:700;font-size:14px}
+.ln-v{flex:none;min-width:5.5ch;text-align:center;font-family:var(--font-num);font-size:19px;font-variant-numeric:tabular-nums;color:var(--text)}
+
+/* Casino: Gewonnen / Verloren */
+.wz-gv{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:22px}
+.wz-gv button{min-height:54px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--surface);
+  font-weight:700;font-size:16px;color:var(--text-2)}
+.wz-gv .won.on{border-color:var(--up);color:var(--up);background:color-mix(in srgb,var(--up) 14%,transparent)}
+.wz-gv .lost.on{border-color:var(--down);color:var(--down);background:color-mix(in srgb,var(--down) 14%,transparent)}
+
+/* Schalter „Als Vorlage speichern" */
+.wz-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;margin-top:22px;
+  min-height:62px;padding:10px 14px;text-align:left;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-sm);color:var(--text)}
+.wz-switch span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wz-switch b{font-size:15px;font-weight:650}
+.wz-switch small{font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wz-switch i{flex:none;width:50px;height:30px;border-radius:15px;background:var(--surface-3);position:relative;
+  transition:background var(--fast)}
+.wz-switch i::after{content:'';position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;
+  background:var(--text-2);transition:transform var(--fast) var(--ease),background var(--fast)}
+.wz-switch.on i{background:var(--accent)}
+.wz-switch.on i::after{transform:translateX(20px);background:var(--on-accent)}
+
+/* ── Tisch mit Plätzen ─────────────────────────────────────────── */
+.ptable{position:relative;height:330px;margin:4px 0 14px}
+.ptable .felt{position:absolute;left:50%;top:50%;width:58%;height:78%;transform:translate(-50%,-50%);
+  border-radius:999px;background:var(--felt);border:6px solid var(--surface-3);
+  display:grid;place-items:center;text-align:center;font-size:12.5px;line-height:1.35;color:var(--text-2)}
+.ptable .felt b{display:block;font-family:var(--font-num);font-size:18px;color:var(--text)}
+.seat{position:absolute;transform:translate(-50%,-50%);width:76px;display:flex;flex-direction:column;
+  align-items:center;gap:3px;background:none;border:0;padding:0;color:var(--text)}
+.seat-av{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-size:20px;
+  background:var(--surface-2);border:2px solid var(--line)}
+.seat-nm{max-width:76px;font-size:11.5px;font-weight:650;padding:1px 6px;border-radius:6px;
+  background:color-mix(in srgb,var(--bg) 85%,transparent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seat.empty .seat-av{border-style:dashed;color:var(--muted)}
+.seat.empty .seat-nm{color:var(--muted);font-weight:550}
+.seat.me .seat-av{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-size:14px;font-weight:800}
+.seat.sel .seat-av{border-color:var(--warn);box-shadow:0 0 0 4px color-mix(in srgb,var(--warn) 25%,transparent)}
+.tpick{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px}
+.tpick-h{font-size:14px;font-weight:650;margin-bottom:10px}
+.tpick-pl{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;overscroll-behavior-x:contain}
+.tpick-pl button{flex:none;width:64px;display:flex;flex-direction:column;align-items:center;gap:4px;
+  background:none;border:0;padding:0;color:var(--text);font-size:11.5px;font-weight:600}
+.tpick-pl button span:last-child{max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tpick-ty{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:10px 0 0;padding-top:10px;
+  border-top:1px solid var(--line)}
+.tpick-ty button{min-height:44px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--surface-2);
+  font-size:13px;font-weight:600}
+.tpick .btn-danger{margin-top:10px}
+
+/* ── Viel Glück: ruhig, ohne Bewegung ──────────────────────────── */
+.vg{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 16px}
+.vg-suit{width:64px;height:64px;border-radius:50%;border:1.5px solid var(--accent-line);display:grid;place-items:center;
+  font-size:28px;color:var(--accent);margin-bottom:26px}
+.vg-h{font-family:var(--font-display);font-size:50px;line-height:1;font-weight:var(--wz-q-weight,650);
+  letter-spacing:-.01em;color:var(--text);text-transform:none}
+.vg-rule{width:48px;height:2px;border-radius:1px;background:var(--accent);margin:22px 0 18px}
+.vg-p{margin:0;color:var(--text-2);font-size:16px;line-height:1.5}
+.vg-p b{color:var(--text);font-weight:650}
+.vg-t{margin:10px 0 0;color:var(--muted);font-size:14px}
+
+/* ── Live-Bildschirm ───────────────────────────────────────────── */
+.lv{display:flex;flex-direction:column}
+.lv-clock{text-align:center;font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:58px;
+  font-weight:750;letter-spacing:-.02em;line-height:1;margin-top:6px}
+.lv-clock.paused{color:var(--muted)}
+.lv-sub{text-align:center;font-size:13.5px;color:var(--muted);margin-top:8px}
+.lv-center{text-align:center}
+.lv-pill{display:inline-flex;align-items:center;gap:8px;margin-top:12px;min-height:40px;padding:0 14px;
+  border-radius:999px;background:var(--surface);border:1px solid var(--line);font-size:13px;font-weight:600;color:var(--text-2)}
+.lv-pill b{color:var(--text)}
+.lv-pill svg{width:16px;height:16px;fill:none;stroke:var(--accent);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.lv-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px}
+.lv-kpis > div{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);padding:9px 10px;min-width:0}
+.lv-kpis span{display:block;font-size:11.5px;color:var(--muted)}
+.lv-kpis b{display:block;font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:17px;font-weight:700;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lv-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-top:10px}
+.lv-card-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.lv-card-h span{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;font-weight:650}
+.lv-card-h b{font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:24px;font-weight:750}
+.lv-card .amt-step button{min-height:48px}
+.lv-exact{display:block;margin:8px auto 0;min-height:40px;background:none;border:0;color:var(--muted);font-size:13px}
+.lv-left{display:flex;align-items:center;gap:10px}
+.lv-left > div{flex:1}
+.lv-left span{display:block;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;font-weight:650}
+.lv-left b{font-family:var(--font-num);font-size:22px;font-weight:750}
+.lv-left b small{font-size:14px;color:var(--muted);font-weight:550}
+.lv-left button{width:64px;min-height:48px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--surface-2);
+  font-family:var(--font-num);font-weight:700;font-size:17px}
+.lv-left button.m{color:var(--down)}
+.lv-big{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.lv-big button{min-height:70px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface-2);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:700;font-size:15.5px;color:var(--text)}
+.lv-big small{font-weight:500;font-size:12px;color:var(--muted)}
+.lv-big .lv-buy{background:var(--accent-soft);border-color:var(--accent-line)}
+.lv-big button:active{transform:scale(.98)}
+.lv-undo{margin-top:8px;min-height:44px;border-radius:var(--r-sm);border:1px dashed var(--line);background:none;
+  color:var(--text-2);font-size:14px;font-weight:600}
+.lv-pause{margin-top:8px;min-height:50px}
+.lv-marks{display:flex;flex-wrap:wrap;gap:8px}
+.lv-marks button{min-height:44px;padding:0 14px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--surface);
+  font-size:14px;font-weight:600}
+.lv-marks small{display:inline-grid;place-items:center;min-width:20px;height:20px;margin-left:4px;padding:0 5px;border-radius:10px;
+  background:var(--accent-soft);color:var(--text);font-size:11.5px;font-weight:700}
+.lv-links{display:flex;justify-content:space-between;gap:12px;margin-top:22px}
+.lv-discard{color:var(--down)}
+.lv-asknote{text-align:center;font-size:13.5px;color:var(--muted);margin:-4px 0 14px}
+.lv-same{margin-top:18px;min-height:54px;font-size:16px}
+
+/* ── Runde 3: Optik nach dem Entwurf (mockups/tastaturlos/shots3) ──
+   Kopf ohne Linie mit Titel in der Mitte, Fortschritt als Segmente,
+   Abschnittsnamen in Versalien, Chips im Fluss, Beträge mittig, Tisch
+   ohne Kopf. Steht am Dateiende, damit es die Beleg-Optik überschreibt. */
+.sheet[data-look="wz"] .sheet-head,.sheet[data-look="start"] .sheet-head{border-bottom:0;padding-bottom:6px}
+.sheet[data-look="wz"] .sheet-head strong,.sheet[data-look="start"] .sheet-head strong{
+  font-family:var(--font-ui);font-size:18px;font-weight:760}
+.sheet[data-look="start"] .sheet-head strong{grid-column:1/3;justify-self:start;text-align:left}
+.sheet[data-look="bare"] .sheet-head{display:none}
+.sheet[data-look="bare"] .sheet-body{padding-top:max(18px, env(safe-area-inset-top))}
+.sheet:not([data-look=""]) .sheet-foot{border-top:0;background:var(--bg-elev)}
+.sh-mark{color:var(--accent)}
+.sheet-foot-x{display:flex;flex-direction:column;align-items:stretch;margin-top:6px}
+.sheet-foot-x .amt-kbd{margin-top:2px;min-height:40px}
+.sheet-foot-x .lv-same{margin-top:6px;min-height:52px}
+.foot-hint{margin:10px 0 0;text-align:center;font-size:13px;color:var(--muted)}
+
+/* Fortschritt: ein Segment je Schritt */
+.wz-steps{display:flex;gap:6px;margin:0 0 18px}
+.wz-steps span{flex:1;height:4px;border-radius:2px;background:var(--surface-3)}
+.wz-steps span.d{background:var(--accent-line)}
+.wz-steps span.o{background:var(--accent)}
+
+/* Abschnittsnamen */
+.wz-sec{font-size:12px;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;margin:22px 0 9px}
+.wz > .wz-sec:first-child,.wz-steps + .wz-sec,.amt > .wz-sec:first-child{margin-top:0}
+.amt .wz-sec{margin-top:18px}
+
+/* Chips im Fluss (Ort, Blinds, Spiel, Startstack, Tag) */
+.chippick.flow,.wz-seg.flow,.cnt-seg.flow{display:flex;flex-wrap:wrap;gap:8px}
+.chippick.flow button,.wz-seg.flow button,.cnt-seg.flow button{min-height:46px;padding:0 16px;border-radius:var(--r-sm);
+  background:var(--surface);border:1px solid var(--line);font-family:var(--font-ui);font-size:15.5px;font-weight:600;
+  color:var(--text);display:inline-flex;align-items:center;gap:6px;box-shadow:none}
+.chippick.flow button.on,.wz-seg.flow button.on,.cnt-seg.flow button.on{background:var(--accent-soft);border-color:var(--accent);box-shadow:none}
+.chippick.flow .chip-add,.cnt-seg.flow [data-more]{color:var(--muted);border-style:dashed}
+.chippick.flow small{font-size:12.5px;font-weight:500;color:var(--muted)}
+.chippick.flow button.on small{color:var(--live-sub)}
+.wz .pick-new{margin-top:10px}
+
+/* Zahlenreihe (Spieler am Tisch, Spieler im Turnier) */
+.cnt-seg:not(.flow){display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:5px}
+.cnt-seg:not(.flow) button,#f_players button{min-height:46px;padding:0;border-radius:10px;background:var(--surface);
+  border:1px solid var(--line);font-family:var(--font-num);font-weight:700;font-size:16px;color:var(--text)}
+.cnt-seg:not(.flow) button.on,#f_players button.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent);box-shadow:none}
+.cnt-seg + .cnt{margin-top:14px}
+
+/* Startzeit und Takt: gleich breite Knöpfe */
+#f_ago button,#f_every button{min-height:44px;font-family:var(--font-ui);font-size:13.5px;font-weight:600}
+#f_every{grid-template-columns:repeat(3,minmax(0,1fr))}
+
+/* Turnier-Buy-in als Paare mit Summe */
+#f_pair{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:0}
+
+/* Betragswähler: mittig, Unterzeile als Pille */
+.amt-v{text-align:center;border-bottom:0;padding:4px 0 0;font-size:56px;font-weight:800}
+.amt-subw{text-align:center;margin-top:6px}
+.amt-sub{display:inline-block;margin:0;padding:3px 12px;border-radius:999px;font-size:13px;font-weight:600;
+  color:var(--text);background:var(--accent-soft);border:1px solid var(--accent-line)}
+.amt-pre{margin-top:0}
+.amt-step{margin-top:0}
+.amt-step + .amt-step{margin-top:8px}
+.amt-chips{margin-top:0}
+.amt > .amt-v + .amt-subw + .amt-pre,.amt > .amt-v + .amt-subw + .amt-step{margin-top:20px}
+
+/* Startseite: Vorlagen als Karten */
+.tpl-list{gap:10px}
+.tpl-row{border-radius:var(--r-lg);padding:14px;gap:12px;align-items:center}
+.tpl-row.first{background:linear-gradient(160deg,color-mix(in srgb,var(--accent) 24%,var(--surface)),var(--surface));border-color:var(--accent-line)}
+.tpl-ic{flex:none;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:20px}
+.tpl-ic.t-cash,.tp-em.t-cash{background:var(--pill-cash-bg);color:var(--pill-cash-fg)}
+.tpl-ic.t-mtt,.tp-em.t-mtt{background:var(--pill-mtt-bg);color:var(--pill-mtt-fg)}
+.tpl-ic.t-casino,.tp-em.t-casino{background:var(--pill-casino-bg);color:var(--pill-casino-fg)}
+.tpl-tx b{font-family:var(--font-ui);font-size:16px;font-weight:720}
+.tpl-tx small{color:var(--text-2)}
+.tpl-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tpl-meta i{font-style:normal;font-size:12px;font-weight:650;padding:3px 8px;border-radius:7px;
+  background:color-mix(in srgb,var(--bg) 45%,transparent);color:var(--text-2);font-family:var(--font-num)}
+.tpl-go{width:48px;height:48px}
+.wz-dash{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:10px;
+  border:1.5px dashed var(--line);border-radius:var(--r-lg);background:none;color:var(--text-2);font-weight:650;font-size:15px}
+.typepick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.typepick button{min-height:88px;border-radius:var(--r);background:var(--surface);border:1px solid var(--line);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-weight:650;font-size:14.5px;color:var(--text)}
+.typepick button:active{transform:scale(.97)}
+.tp-em{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-size:19px}
+.wz-ghost{display:block;width:100%;margin-top:26px;min-height:44px;background:none;border:0;color:var(--muted);
+  font-size:14px;font-weight:550}
+
+/* Bereit? und Beleg: Zeilen mit Pfeil */
+.wz-bill.sum{padding:0;border-radius:var(--r-lg);overflow:hidden}
+.wz-bill.sum .wz-bill-row{align-items:center;min-height:52px;padding:0 14px;border-top:1px solid var(--line-soft);border-bottom:0}
+.wz-bill.sum .wz-bill-row:first-child{border-top:0}
+.wz-bill.sum .wz-bill-row .k{color:var(--text-2);font-size:15px}
+.wz-bill.sum .wz-bill-row .v{font-family:var(--font-ui);font-size:15px;font-weight:650;display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.wz-bill-row .chev{flex:none;color:var(--muted);font-size:17px;line-height:1;margin-left:2px}
+.wz-bill.sum .wz-bill-total{margin:0;padding:14px}
+.faces{display:inline-flex}
+.faces i{font-style:normal;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;
+  background:var(--surface-2);border:1.5px solid var(--surface);margin-left:-6px}
+.faces i:first-child{margin-left:0}
+.wz-box{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-top:12px}
+.wz-box-h{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:650;margin-bottom:10px}
+.wz-box-h small{margin-left:auto;font-size:12px;color:var(--muted);font-weight:550}
+.bell{width:18px;height:18px;flex:none;fill:none;stroke:var(--accent);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.wz-switch{margin-top:12px}
+
+/* Hauptknopf: Zeichen aus Strichen (Pfeil, Haken) */
+.cta svg.st{fill:none;stroke:currentColor;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round;width:22px;height:22px}
+
+/* Casino: Gewonnen / Verloren, Betrag mittig */
+.wz-gv{margin-bottom:14px}
+
+/* Stack-Abfrage */
+.sq-meta{text-align:center;font-size:13.5px;color:var(--muted);margin-top:4px}
+.sq-q{text-align:center;font-size:22px;font-weight:780;margin:8px 0 6px;color:var(--text)}
+.sq-last{text-align:center;color:var(--muted);font-size:13.5px;margin:12px 0 0}
+
+/* Tisch: Kopfzeile statt Sheet-Kopf, zwei große Knöpfe, Marker klein */
+.lv-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.lv-top .t{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lv-top .dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--down);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--down) 25%,transparent)}
+.lv-top .dot.off{background:var(--muted);box-shadow:none}
+.lv-top .s{flex:none;font-size:13px;color:var(--muted)}
+.lv-clock{font-size:64px;font-weight:800;margin-top:14px}
+.lv-sub{margin-top:6px}
+.lv-card-h{width:100%;background:none;border:0;padding:0 0 10px;color:var(--text);text-align:left}
+.lv-card .amt-step{margin-top:0}
+.lv-big button{min-height:72px}
+.lv-big .lv-buy small{color:var(--live-sub)}
+.lv-marks{margin-top:12px}
+.lv-marks button{min-height:40px;padding:0 12px;font-size:13px;font-weight:650}
+.lv-links{flex-wrap:wrap;justify-content:center;gap:6px 18px;margin-top:26px}
+.tpl-tx b{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.25}
+.wz-bill.sum{-webkit-mask:none;mask:none;border-bottom:1px solid var(--line)}
+
+/* ── Runde 4: Erfassung ohne Tastatur (Hauptsitzung) ───────────── */
+/* Gegen den KI-Look: Hauptknopf kräftig durch Fläche und Größe, ohne
+   Verlauf, Schein und Ring. Rotes X als Zeichen, Zurück ohne Kreis. */
+.cta,.cta.danger{box-shadow:none}
+.cta{background:var(--accent)}
+.cta:active{background:color-mix(in srgb,var(--accent) 86%,var(--text))}
+.tpl-go{background:var(--accent);box-shadow:none}
+.sh-x{background:none;box-shadow:none;color:var(--down)}
+.sh-back{background:none;border:0;color:var(--text-2)}
+.tpl-ic,.tp-em,.tpl-ic.t-cash,.tpl-ic.t-mtt,.tpl-ic.t-casino,.tp-em.t-cash,.tp-em.t-mtt,.tp-em.t-casino{
+  background:none;color:var(--text-2);font-family:"DejaVu Sans",system-ui,sans-serif;font-variant-emoji:text}
+.hero-label,.roll-name,.day-head,.sec-title{text-transform:none;letter-spacing:0;font-size:12.5px;font-weight:600}
+.foot-link{display:block;width:100%;min-height:44px;background:none;border:0;color:var(--muted);
+  font-size:14px;font-weight:600}
+.foot-link.danger{color:var(--down)}
+.foot-link:disabled{opacity:.35}
+.sheet-foot-x .foot-link{margin-top:4px}
+
+/* Vorgaben: so viele Spalten wie Vorgaben */
+.amt-pre{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+.amt.padded .amt-pre{margin-top:14px}
+.amt.padded .amt-sub{margin-top:6px}
+
+/* Ziffernblock der App */
+.amt-pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.amt-pad button{min-height:56px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--surface);
+  font-family:var(--font-num);font-size:24px;font-weight:600;color:var(--text);
+  display:grid;place-items:center}
+.amt-pad button:active{background:var(--surface-3)}
+.amt-pad button.fn{background:none;border-color:transparent;color:var(--text-2);font-size:30px;font-weight:700}
+.amt-pad svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* Nachtragen: frühere Session übernehmen */
+.past-list{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden}
+.past-row{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:10px 12px;text-align:left;
+  background:none;border:0;border-top:1px solid var(--line);color:var(--text)}
+.past-row:first-child{border-top:0}
+.past-row:active{background:var(--surface-2)}
+.past-d{width:40px;flex:none;text-align:center;display:flex;flex-direction:column}
+.past-d b{font-size:20px;font-weight:750;line-height:1.05}
+.past-d small{font-size:12px;color:var(--muted);font-weight:600}
+.past-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.past-tx b{font-size:15px;font-weight:650}
+.past-tx small{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.past-go{flex:none;min-height:38px;padding:0 12px;border-radius:var(--r-sm);border:1px solid var(--accent-line);
+  color:var(--accent);font-weight:700;font-size:14px;display:grid;place-items:center}
+
+/* Wann: Kalender, Beginn, Dauer */
+.cal-nav{display:flex;align-items:center;gap:4px;margin:4px 0 8px}
+.cal-nav .lbl{flex:1;font-size:14px;color:var(--text-2)}
+.cal-nav .foot-link{width:auto;padding:0 10px;color:var(--accent)}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.cal > span{font-size:12px;color:var(--muted);text-align:center;font-weight:600;padding-bottom:4px}
+#f_day.cal-d{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+#f_day.cal-d button{min-height:46px;padding:0;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--surface);
+  font-family:var(--font-num);font-size:16px;font-weight:650;color:var(--text);position:relative}
+#f_day.cal-d button.has::after{content:"";position:absolute;left:50%;bottom:6px;width:5px;height:5px;margin-left:-2.5px;
+  border-radius:50%;background:var(--muted)}
+#f_day.cal-d button.today{border-color:var(--text-2)}
+#f_day.cal-d button.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent);box-shadow:none}
+#f_day.cal-d button.on.has::after{background:var(--on-accent)}
+#f_day.cal-d button.fut{opacity:.3}
+.wz-seg.scroll{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:0 14px}
+.wz-seg.scroll::-webkit-scrollbar{display:none}
+.wz-seg.scroll button{flex:none;min-height:46px;padding:0 14px}
+.when-sum{margin-top:16px;padding:14px;border-radius:var(--r);background:var(--surface);border:1px solid var(--line);font-size:16px}
+.when-sum .lbl{margin-right:6px}
+
+/* Turnier: Platz */
+.amt.plc{align-items:center;text-align:center}
+.amt.plc .amt-v small{font-size:26px;color:var(--text-2);font-weight:600}
+.plc-step{margin-top:14px}
+#f_plcPick{margin-top:10px}
+
+/* Notiz aus Bausteinen */
+#f_tags .wz-sec:first-child{margin-top:4px}
+.np{margin-top:18px;padding:12px 14px;border-radius:var(--r);background:var(--surface);border:1px solid var(--line);
+  font-size:15px;line-height:1.5;display:flex;flex-direction:column;gap:4px}
+.wz-free{margin-top:10px;width:100%;min-height:96px}
+
+/* ── Live ────────────────────────────────────────────────────── */
+.lv{min-height:100%}
+.lv-head{display:grid;grid-template-columns:44px 1fr auto;align-items:center;gap:8px;margin:-6px 0 14px}
+.lv-head .t{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;font-size:16px;
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lv-head .dot{width:8px;height:8px;border-radius:50%;background:var(--down);flex:none}
+.lv-head .dot.off{background:var(--muted)}
+.lv-wake{min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:none;
+  color:var(--muted);font-size:13px;font-weight:650;position:relative}
+.lv-wake::after{content:"";position:absolute;inset:-4px}
+.lv-wake.on{border-color:var(--accent-line);color:var(--text)}
+.lv-stk{display:flex;justify-content:space-between;align-items:flex-end;margin-top:18px}
+.lv-stk > div{display:flex;flex-direction:column}
+.lv-stk .r{text-align:right}
+.lv-stk .lbl{text-transform:none;letter-spacing:0;font-size:13px}
+.lv-stk b{font-family:var(--font-num);font-size:30px;font-weight:750;line-height:1.1}
+.lv-stk .r b{font-size:20px}
+.lv-spark{display:block;width:100%;height:64px;margin-top:8px}
+.lv-spark .base{stroke:var(--line);stroke-width:1.5;stroke-dasharray:4 4;vector-effect:non-scaling-stroke}
+.lv-spark .ln{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.lv-spark .dot{fill:var(--accent)}
+.lv-spark-x{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)}
+.lv-grow{flex:1;min-height:16px}
+.lv-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.25fr);gap:8px}
+.lv-steps button{min-height:52px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--surface);
+  font-family:var(--font-num);font-size:17px;font-weight:700;color:var(--text)}
+.lv-steps .m{color:var(--down)} .lv-steps .p{color:var(--up)}
+.lv-steps .n{font-family:var(--font-ui);font-size:14px;color:var(--text-2)}
+.lv-steps button:active,.lv-two button:active{transform:scale(.97)}
+.lv-left{margin-top:8px;padding:8px 8px 8px 14px;border-radius:var(--r);background:var(--surface);border:1px solid var(--line)}
+.lv-left .lbl{text-transform:none;letter-spacing:0;font-size:13px;font-weight:550}
+.lv-left button.m{width:84px}
+.lv-two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.lv-two button{min-height:60px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--surface);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  font-weight:700;font-size:16px;color:var(--text)}
+.lv-two small{font-weight:500;font-size:12.5px;color:var(--muted)}
+.lv-two .acc{border-color:var(--accent-line)}
+.lv .lv-marks{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:10px -14px 0;padding:0 14px}
+.lv .lv-marks::-webkit-scrollbar{display:none}
+.lv .lv-marks button{flex:none}
+.lv-rows{margin-top:10px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden}
+.lv-row{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:6px 12px 6px 14px;text-align:left;
+  background:none;border:0;border-top:1px solid var(--line);color:var(--text);font-size:14px}
+.lv-row:first-child{border-top:0}
+button.lv-row:active{background:var(--surface-2)}
+.lv-row .k{color:var(--muted);flex:none}
+.lv-row .v{flex:1;text-align:right;font-weight:600;display:flex;flex-direction:column;min-width:0}
+.lv-row .v small{font-size:12.5px;color:var(--muted);font-weight:500}
+.lv-row .chev{width:8px;height:8px;border-right:2px solid var(--muted);border-top:2px solid var(--muted);transform:rotate(45deg);flex:none;margin-left:4px}
+.wz-seg.mini{margin-left:auto;display:flex;gap:4px;padding:3px;border-radius:var(--r-sm);background:var(--bg-elev);border:1px solid var(--line)}
+.wz-seg.mini button{min-height:38px;padding:0 10px;border:0;border-radius:8px;background:none;font-family:var(--font-ui);
+  font-size:13px;font-weight:650;color:var(--text-2);position:relative}
+.wz-seg.mini button::after{content:"";position:absolute;inset:-3px 0}
+.wz-seg.mini button.on{background:var(--surface-3);color:var(--text);box-shadow:none}
+.sq-meta{text-align:center;font-size:13px;color:var(--muted);margin-bottom:6px}
+/* Labels in normaler Schreibweise, Unterzeile ohne Pille */
+.wz-sec{text-transform:none;letter-spacing:0;font-size:13.5px;font-weight:600;color:var(--muted)}
+.amt-sub{padding:0;border:0;background:none;border-radius:0;font-size:14px;font-weight:500;color:var(--text-2)}
+.lv-row .k.nm{color:var(--text);font-weight:600}
+.past-tx small{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+/* Ende Runde 4: Erfassung */
+
+/* ── Runde 4: Gegner, Bankroll, Filter (Agent) ─────────────────── */
+/* Abschnittsnamen in normaler Schreibweise, ohne Großbuchstaben und Laufweite */
+.r4-lbl{font-size:13px;color:var(--muted);font-weight:550;margin:18px 0 8px}
+.r4-h{font-size:15px;font-weight:680;color:var(--text);margin:24px 0 -6px}
+.r4-note{font-size:13px;color:var(--muted);line-height:1.45;margin:12px 0 0}
+
+/* Tastatur-Notausgang: kleiner Link, aber volle 44 px Trefferfläche */
+.r4-sub{display:block;width:100%;min-height:44px;background:none;border:0;padding:0;
+  color:var(--muted);font-size:13.5px;font-weight:550;text-decoration:underline;
+  text-decoration-color:var(--line);text-underline-offset:4px}
+.r4-sub:active{color:var(--text)}
+.sheet-foot-x .r4-sub{margin-top:2px}
+
+/* „+ Neuer Gegner", „Weitere Filter": klappt etwas auf, deshalb gestrichelt */
+.r4-add{display:flex;align-items:center;min-height:44px;margin-top:12px;padding:0 16px;
+  background:none;border:1px dashed var(--line);border-radius:var(--r-sm);
+  color:var(--text-2);font-size:14px;font-weight:600}
+.r4-newopp{margin-top:16px;border-top:1px solid var(--line-soft)}
+
+/* Liste als eine Fläche, Zeilen durch Linien getrennt */
+.r4-rows{background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
+.r4-row{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 12px;
+  border-top:1px solid var(--line-soft)}
+.r4-row:first-child{border-top:0}
+.r4-row .k{flex:none;min-width:46px;color:var(--muted);font-size:13px;font-weight:600;line-height:1.3}
+.r4-row .k small{display:block;font-size:12px;font-weight:500}
+.r4-row .v{flex:1;min-width:0;font-size:14.5px;font-weight:550;line-height:1.4;overflow-wrap:anywhere;white-space:pre-wrap}
+.r4-row .r4-del{flex:none;color:var(--muted);font-size:14px;padding:6px 4px}
+.bd.r4-rows .bd-row{padding:10px 12px}
+.bd.r4-rows .empty{padding:14px}
+
+/* Spielertyp als Segment, 6 Typen in zwei Reihen */
+.wz-seg.r4-seg3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.wz-seg.r4-seg3 button{min-height:46px;font-family:var(--font-ui);font-size:14.5px}
+
+/* Wochentage: sieben gleich breite Felder in einer Reihe */
+.chippick.flow.r4-grid7{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.chippick.flow.r4-grid7 button{padding:0;justify-content:center}
+
+/* Tisch: Typ als Wort im Platz statt eines Emojis */
+.seat-av.tx{font-size:11px;font-weight:700;overflow:hidden;white-space:nowrap;padding:0 3px}
+.r4-tpick .tpick-h + .r4-lbl{margin-top:4px}
+.r4-tpick .chippick.flow button{background:var(--surface-2)}
+.r4-tpick .chippick.flow button.on{background:var(--accent-soft)}
+.r4-tpick .r4-set{margin-top:16px;min-height:48px;font-size:15px}
+.r4-tpick .btn-danger{margin-top:6px}
+/* Ende Runde 4: Gegner, Bankroll, Filter */
