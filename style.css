@@ -2066,7 +2066,7 @@ body.wr-on{overflow:hidden}
 
 /* Startzeit und Takt: gleich breite Knöpfe */
 #f_ago button,#f_every button{min-height:44px;font-family:var(--font-ui);font-size:13.5px;font-weight:600}
-#f_every{grid-template-columns:repeat(3,minmax(0,1fr))}
+#f_every{grid-template-columns:repeat(4,minmax(0,1fr))}
 
 /* Turnier-Buy-in als Paare mit Summe */
 #f_pair{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:0}
@@ -2345,3 +2345,11 @@ button.lv-row:active{background:var(--surface-2)}
 .r4-tpick .r4-set{margin-top:16px;min-height:48px;font-size:15px}
 .r4-tpick .btn-danger{margin-top:6px}
 /* Ende Runde 4: Gegner, Bankroll, Filter */
+
+/* Stack am Tisch antippbar: öffnet die Eingabe (2.9.1) */
+.lv-stk .lv-stk-in{display:flex;flex-direction:column;align-items:flex-start;min-height:44px;padding:0;margin:0;
+  border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.lv-stk .lv-stk-in:active{opacity:.7}
+.lv-stk .lv-stk-in:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:6px}
+.lv-row .k small{display:block;font-size:12.5px;margin-top:1px}
+#lvEvery button{min-width:44px;white-space:nowrap}

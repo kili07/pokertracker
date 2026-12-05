@@ -9,7 +9,7 @@
 const KEY = 'pokertracker.v1';
 /* Bei jeder Änderung hochzählen — wird in den Einstellungen angezeigt,
    damit sich auf dem Handy prüfen lässt, welche Fassung wirklich läuft. */
-const APP_VERSION = '2.9.0';
+const APP_VERSION = '2.9.1';
 
 /* Darstellung. `bar` ist die Hintergrundfarbe des Themes und landet im
    <meta name="theme-color">, damit die Systemleiste des Handys mitzieht —
@@ -152,7 +152,7 @@ function normalize(src) {
     stakes: def.stakes || '',
     location: {},
     buyin: num(def.buyin) > 0 ? num(def.buyin) : base.defaults.buyin,
-    stackEvery: [0, 30, 60].includes(Number(def.stackEvery)) ? Number(def.stackEvery) : base.defaults.stackEvery,
+    stackEvery: [0, 15, 30, 60].includes(Number(def.stackEvery)) ? Number(def.stackEvery) : base.defaults.stackEvery,
   };
   d.templates = (Array.isArray(d.templates) ? d.templates : [])
     .filter((t) => t && TYPE_KEYS.includes(t.type) && t.data && typeof t.data === 'object')
@@ -3374,7 +3374,7 @@ const WIZ_PAGES = {
       ${segPick('f_ago', [['0', 'Jetzt'], ['15', 'vor 15 Min'], ['30', 'vor 30 Min'], ['60', 'vor 1 Std']], wiz.startAgo || 0)}
       <div class="wz-box">
         <div class="wz-box-h">${BELL}Stack abfragen${wiz.type === 'mtt' ? '<small>in Chips</small>' : ''}</div>
-        ${segPick('f_every', [['0', 'Aus'], ['30', 'alle 30 Min'], ['60', 'stündlich']], wiz.stackEvery)}
+        ${segPick('f_every', [['0', 'Aus'], ['15', '15 Min'], ['30', '30 Min'], ['60', '60 Min']], wiz.stackEvery)}
       </div>
       ${wiz.tpl ? '' : `<button type="button" class="wz-switch${wiz.saveTpl ? ' on' : ''}" id="f_saveTpl" role="switch" aria-checked="${!!wiz.saveTpl}">
         <span><b>Als Vorlage speichern</b><small>„${esc(tplName(wiz.type, wiz.data))}“</small></span><i aria-hidden="true"></i></button>`}`,
@@ -3791,7 +3791,7 @@ function logStack(L, v) {
 }
 
 const MARKS = [['bigpot', 'Big Pot'], ['badbeat', 'Bad Beat'], ['tilt', 'Tilt'], ['table', 'Tischwechsel']];
-const EVERY_LABEL = { 0: 'aus', 30: 'alle 30 Min', 60: 'stündlich' };
+const EVERY_LABEL = { 0: 'aus', 15: 'alle 15 Min', 30: 'alle 30 Min', 60: 'stündlich' };
 const hhmm = (t) => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 
 /** Laufende Sessions aus einer älteren Fassung kennen Stack, Marker und
@@ -3875,7 +3875,7 @@ function openLive() {
       <div class="lv-clock num${L.running ? '' : ' paused'}" id="lvClock">${fmtClock(elapsed())}</div>
       <div class="lv-sub num">${L.running ? '' : 'Pause, '}seit ${hhmm(L.startedAt)}${sub.filter(Boolean).length ? ', ' + esc(sub.filter(Boolean).join(', ')) : ''}</div>
       <div class="lv-stk">
-        <div><span class="lbl">${mtt ? 'Chips' : 'Stack'}</span><b class="num">${liveFmt(L, num(L.stack))}</b></div>
+        <button type="button" class="lv-stk-in" id="lvStkIn" aria-label="Stack eintragen"><span class="lbl">${mtt ? 'Chips' : 'Stack'}, antippen</span><b class="num">${liveFmt(L, num(L.stack))}</b></button>
         ${mtt ? `<div class="r"><span class="lbl">Startstack</span><b class="num">${d.startStack ? nf0.format(intNum(d.startStack)) : '–'}</b></div>`
           : `<div class="r"><span class="lbl">Stand</span><b class="num ${cls(diff)}">${signed(diff)}</b></div>`}
       </div>
@@ -3899,8 +3899,8 @@ function openLive() {
       <div class="lv-marks" id="lvMarks" aria-label="Markieren, mit Uhrzeit">${MARKS.map(([k, l]) =>
         `<button type="button" data-mark="${k}">${esc(l)}${markCount(k) ? ` <small>${markCount(k)}</small>` : ''}</button>`).join('')}</div>
       <div class="lv-rows">
-        <div class="lv-row"><span class="k">Stack-Abfrage</span>
-          ${segPick('lvEvery', [['0', 'Aus'], ['30', '30 Min'], ['60', 'stündlich']], String(L.every || 0), 'mini')}</div>
+        <div class="lv-row"><span class="k">Stack-Abfrage<small>alle … Minuten</small></span>
+          ${segPick('lvEvery', [['0', 'Aus'], ['15', '15'], ['30', '30'], ['60', '60']], String(L.every || 0), 'mini')}</div>
         <button type="button" class="lv-row" id="lvTable"><span class="k">Tisch</span>
           <span class="v">${opp.length ? opp.length + (opp.length === 1 ? ' Gegner' : ' Gegner') : 'noch leer'}<small>${obs ? obs + (obs === 1 ? ' Beobachtung' : ' Beobachtungen') + ' heute' : 'Beobachtung antippen'}</small></span><i class="chev" aria-hidden="true"></i></button>
         ${mtt ? `<button type="button" class="lv-row" id="lvToggle"><span class="k">Uhr</span><span class="v">${L.running ? 'anhalten' : 'weiterlaufen lassen'}</span><i class="chev" aria-hidden="true"></i></button>` : ''}
@@ -3912,6 +3912,8 @@ function openLive() {
   ctaSet(mtt ? 'Ausgeschieden' : 'Session beenden');
   const again = () => { save(); openLive(); renderLiveBar(); };
   $('#lvEdit').onclick = () => editLiveDetails();
+  // Stack jederzeit eintragen, ohne auf die Abfrage zu warten.
+  $('#lvStkIn').onclick = () => openStackAsk(false);
   $('#lvHome').onclick = () => closeSheet();
   $('#lvTable').onclick = () => openLiveTable();
   const wk = $('#lvWake');
@@ -4059,8 +4061,10 @@ function openStackAsk(timed) {
   const L = db.live; if (!L) return;
   const mtt = L.type === 'mtt';
   const cur = num(L.stack);
-  const done = () => {
-    if (timed && L.every) L.nextAsk = Date.now() + L.every * 60000;
+  // Ein gespeicherter Stack startet den Takt neu, auch ohne Abfrage:
+  // wer gerade eingetragen hat, soll nicht Minuten später wieder gefragt werden.
+  const done = (saved) => {
+    if ((timed || saved) && L.every) L.nextAsk = Date.now() + L.every * 60000;
     save(); openLive(); renderLiveBar();
   };
   const last = L.stackLog && L.stackLog.length ? L.stackLog[L.stackLog.length - 1] : null;
@@ -4070,7 +4074,7 @@ function openStackAsk(timed) {
       <div class="sq-meta num">${timed ? hhmm(now) + (since ? ', seit ' + since + ' Min' : '') + (L.every ? ', nächste um ' + hhmm(now + L.every * 60000) : '')
         : last ? 'Letzter Wert ' + esc(liveFmt(L, last.v)) + ' um ' + hhmm(last.t) : ''}</div>
       ${amtPick('f_stackq', cur, { unit: mtt ? 'chips' : 'eur', pad: true })}
-    </div>`, () => { logStack(L, amtValue('f_stackq')); done(); }, 'Stack speichern');
+    </div>`, () => { logStack(L, amtValue('f_stackq')); done(true); }, 'Stack speichern');
   sheetKind = 'live';
   sheetLook('wz');
   ctaSet('Stack speichern');
@@ -4084,7 +4088,7 @@ function openStackAsk(timed) {
   });
   if (timed) {
     footExtra('<button type="button" class="foot-link" id="lvSame">Unverändert</button>');
-    $('#lvSame').onclick = () => { logStack(L, cur); done(); };
+    $('#lvSame').onclick = () => { logStack(L, cur); done(true); };
   }
   if (timed && navigator.vibrate) { try { navigator.vibrate([120, 80, 120]); } catch (e) { /* egal */ } }
 }
@@ -4133,6 +4137,11 @@ setInterval(() => {
   checkStackAsk();
 }, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkStackAsk(); wakeSync(); });
+// Android meldet die Rückkehr aus dem Hintergrund nicht immer über
+// visibilitychange (eingefrorene oder neu geladene Seite): hier auch fragen.
+window.addEventListener('pageshow', () => checkStackAsk());
+window.addEventListener('focus', () => checkStackAsk());
+document.addEventListener('resume', () => checkStackAsk());
 
 /* ── Bankroll-Detail & Ein-/Auszahlungen ────────────────────── */
 /* Ein- und Auszahlung ohne Tastatur: Richtung als Segment, Betrag über
@@ -4294,7 +4303,7 @@ function openSettings() {
       <label>Buy-in Cash Game (€)<input id="setDefBuyin" type="text" inputmode="decimal" autocomplete="off"
         value="${esc(commaNum(db.defaults.buyin))}" placeholder="20"></label>
       ${segField('setDefEvery', 'Stack-Abfrage bei Live-Sessions',
-        [[0, 'Aus'], [30, 'Alle 30 Min.'], [60, 'Stündlich']], db.defaults.stackEvery)}
+        [[0, 'Aus'], [15, '15 Min'], [30, '30 Min'], [60, '60 Min']], db.defaults.stackEvery)}
       ${TYPE_KEYS.map((k) => pickField('setDefLoc_' + k, 'Ort — ' + TYPES[k].label,
         knownLocations(k), db.defaults.location[k], 'Neuer Ort')).join('')}
     </div>
