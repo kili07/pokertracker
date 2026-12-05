@@ -2353,3 +2353,12 @@ button.lv-row:active{background:var(--surface-2)}
 .lv-stk .lv-stk-in:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:6px}
 .lv-row .k small{display:block;font-size:12.5px;margin-top:1px}
 #lvEvery button{min-width:44px;white-space:nowrap}
+
+/* Spieler am Tisch während der Session ändern (2.9.2) */
+.lv-cnt{margin-left:auto;display:flex;align-items:center;gap:4px;padding:3px;border-radius:var(--r-sm);background:var(--bg-elev);border:1px solid var(--line)}
+.lv-cnt b{min-width:30px;text-align:center;font-family:var(--font-num);font-size:17px;font-weight:750;color:var(--text)}
+.lv-cnt button{width:44px;min-height:38px;border:0;border-radius:8px;background:var(--surface-3);color:var(--text);
+  font-size:20px;font-weight:650;line-height:1;position:relative}
+.lv-cnt button::after{content:"";position:absolute;inset:-3px 0}
+.lv-cnt button.m{color:var(--down)}
+.lv-cnt button:active{opacity:.7}

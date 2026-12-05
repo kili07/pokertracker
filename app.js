@@ -9,7 +9,7 @@
 const KEY = 'pokertracker.v1';
 /* Bei jeder Änderung hochzählen — wird in den Einstellungen angezeigt,
    damit sich auf dem Handy prüfen lässt, welche Fassung wirklich läuft. */
-const APP_VERSION = '2.9.1';
+const APP_VERSION = '2.9.2';
 
 /* Darstellung. `bar` ist die Hintergrundfarbe des Themes und landet im
    <meta name="theme-color">, damit die Systemleiste des Handys mitzieht —
@@ -3771,6 +3771,23 @@ function renderLiveBar() {
   bar.querySelector('.livebar-dot').style.animationPlayState = db.live.running ? 'running' : 'paused';
 }
 
+/** Spieler am Tisch (mit Dir), 2 bis 10, wie im Assistenten. */
+const seatCount = (d) => Math.min(10, Math.max(2, intNum(d.players) || 6));
+/** Besetzte Plätze außer Deinem. */
+const seatsTaken = (d) => Object.keys(d.seatMap || {}).filter((k) => Number(k) > 0 && d.seatMap[k]).length;
+/** Nach dem Verkleinern rücken Gegner von weggefallenen Plätzen auf freie
+    Plätze nach vorn, damit der Tisch sie weiter zeigt. */
+function fitSeats(d) {
+  const map = d.seatMap; if (!map) return;
+  const n = seatCount(d);
+  Object.keys(map).map(Number).filter((k) => k >= n && map[k]).forEach((k) => {
+    let j = 1; while (j < n && map[j]) j++;
+    if (j < n) map[j] = map[k];
+    delete map[k];
+  });
+  d.playerIds = Object.values(map).map((x) => x && x.pid).filter(Boolean);
+}
+
 /** Stack-Stufen am Tisch: Cash in Euro (feiner bei kleinen Blinds),
     Turnier in Chips passend zum Startstack. */
 function liveSteps(L) {
@@ -3901,6 +3918,9 @@ function openLive() {
       <div class="lv-rows">
         <div class="lv-row"><span class="k">Stack-Abfrage<small>alle … Minuten</small></span>
           ${segPick('lvEvery', [['0', 'Aus'], ['15', '15'], ['30', '30'], ['60', '60']], String(L.every || 0), 'mini')}</div>
+        ${mtt ? '' : `<div class="lv-row"><span class="k">Spieler am Tisch<small>mit Dir</small></span>
+          <div class="lv-cnt num" id="lvPlayers"><button type="button" class="m" data-pl="-1" aria-label="Ein Spieler weniger">−</button>
+            <b>${seatCount(d)}</b><button type="button" data-pl="1" aria-label="Ein Spieler mehr">+</button></div></div>`}
         <button type="button" class="lv-row" id="lvTable"><span class="k">Tisch</span>
           <span class="v">${opp.length ? opp.length + (opp.length === 1 ? ' Gegner' : ' Gegner') : 'noch leer'}<small>${obs ? obs + (obs === 1 ? ' Beobachtung' : ' Beobachtungen') + ' heute' : 'Beobachtung antippen'}</small></span><i class="chev" aria-hidden="true"></i></button>
         ${mtt ? `<button type="button" class="lv-row" id="lvToggle"><span class="k">Uhr</span><span class="v">${L.running ? 'anhalten' : 'weiterlaufen lassen'}</span><i class="chev" aria-hidden="true"></i></button>` : ''}
@@ -3928,6 +3948,21 @@ function openLive() {
     if (e.target.closest('#lvExact')) { openStackAsk(false); return; }
     const b = e.target.closest('[data-add]'); if (!b) return;
     logStack(L, num(L.stack) + num(b.dataset.add));
+    again();
+  };
+  // Spieler am Tisch: Leute gehen und kommen, die Zahl geht am Tisch zu ändern.
+  // Nicht unter die besetzten Plätze, sonst fiele ein Gegner vom Tisch.
+  const pl = $('#lvPlayers');
+  if (pl) pl.onclick = (e) => {
+    const b = e.target.closest('[data-pl]'); if (!b) return;
+    const cur = seatCount(d), min = Math.max(2, seatsTaken(d) + 1);
+    const n = Math.min(10, Math.max(min, cur + Number(b.dataset.pl)));
+    if (n === cur) {
+      toast(n >= 10 ? 'Höchstens 10 Spieler' : n === min && min > 2 ? 'Erst einen Gegner unter „Tisch“ vom Platz nehmen' : 'Mindestens 2 Spieler');
+      return;
+    }
+    d.players = n;
+    fitSeats(d);
     again();
   };
   const left = $('#lvLeft');
