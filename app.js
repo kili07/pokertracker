@@ -520,8 +520,8 @@ function renderHome() {
 
   $('#rollGrid').innerHTML = TYPE_KEYS.map((k) => {
     const b = bankroll(k), pr = totalProfit(k), n = sessionsOf(k).length;
-    // Antippen öffnet die Bankroll mit Ein-/Auszahlungen, wie in den anderen Designs.
-    return `<div class="roll" data-roll-open="${k}" role="button" tabindex="0">
+    // Nur Anzeige: Ein-/Auszahlungen laufen ausschließlich über die Einstellungen.
+    return `<div class="roll">
       <div class="roll-name">${TYPES[k].label}</div>
       <div class="roll-val">${money(b)}</div>
       <div class="roll-delta ${cls(pr)}">${n ? signed(pr) : '—'}</div>
@@ -597,12 +597,12 @@ function hourly(list) {
   return (v < -0.5 ? '−' : '') + nf0.format(Math.abs(v)) + ' €/h';
 }
 
-/** Bankroll je Bereich als Knöpfe, die das Konto des Bereichs öffnen. */
+/** Bankroll je Bereich, nur Anzeige (Ein-/Auszahlungen über die Einstellungen). */
 function altRolls(klass) {
-  return TYPE_KEYS.map((k) => `<button class="${klass}" data-roll-open="${k}">
+  return TYPE_KEYS.map((k) => `<div class="${klass}">
       <span class="alt-k">${TYPES[k].label}</span>
       <span class="alt-v ${bankroll(k) < 0 ? 'down' : ''}">${money(bankroll(k))}</span>
-    </button>`).join('');
+    </div>`).join('');
 }
 
 /** Großer Knopf: neue Session, bei laufender Session deren Ansicht. */
@@ -646,12 +646,12 @@ function renderHomeChips() {
     const b = bankroll(k);
     // Angebrochene Chips aufrunden: auch 30 € sollen sichtbar etwas sein.
     const n = b > 0 ? Math.max(1, Math.round(b / unit)) : 0;
-    return `<button class="fz-roll" data-roll-open="${k}">
+    return `<div class="fz-roll">
         <span class="fz-stack fz-${k}${n ? '' : ' fz-zero'}" role="img"
           aria-label="${n ? `Stapel aus ${n} ${n === 1 ? 'Chip' : 'Chips'}` : 'Kein Chip'}" style="height:${n ? n * 11 : 4}px"></span>
         <span class="fz-k">${TYPES[k].label}</span>
         <span class="fz-v ${b < 0 ? 'down' : ''}">${money(b)}</span>
-      </button>`;
+      </div>`;
   }).join('');
 
   $('#homeAlt').innerHTML = `
@@ -747,11 +747,11 @@ function renderHomeCard() {
       <div class="pc-court">
         ${half(k, false)}
         <div class="pc-plaque">
-          <button class="pc-main" data-roll-open="${k}">
+          <div class="pc-main">
             <span class="pc-kind">${pip(k, 'pc-suit')}${TYPES[k].label}</span>
             <span class="pc-big ${b < 0 ? 'down' : ''}">${money(b)}</span>
             <span class="pc-sub">${n ? `${signed(pr)} aus ${plural(n, 'Session', 'Sessions')}` : 'Noch keine Session'}</span>
-          </button>
+          </div>
         </div>
         ${half(k, true)}
       </div>
@@ -1653,6 +1653,9 @@ function renderStats() {
 
   $('#statFilterInfo').textContent = statFilterText(list.length, alle.length);
   $('#statFilterClear').classList.toggle('hidden', !statFilterOn());
+  // Zeile mit Filtertext nur bei aktivem Filter, sonst rutscht alles hoch.
+  $('#statFilterBar').classList.toggle('hidden', !statFilterOn());
+  $('#statFilterBtn').classList.toggle('on', statFilterOn());
 
   if (!list.length) {
     body.innerHTML = statFilterOn()
@@ -5308,8 +5311,6 @@ function wire() {
     const n = e.target.closest('[data-nav]'); if (n) { nav(n.dataset.nav); return; }
     const r = e.target.closest('[data-sid]'); if (r) { editSession(r.dataset.sid); return; }
     const p = e.target.closest('[data-player]'); if (p) { openPlayer(p.dataset.player); return; }
-    // Übersicht der Designs Kurve und Monatsblatt
-    const ro = e.target.closest('[data-roll-open]'); if (ro) { openBankroll(ro.dataset.rollOpen); return; }
     const mn = e.target.closest('[data-mnav]'); if (mn) { shiftMonth(Number(mn.dataset.mnav)); return; }
     const dy = e.target.closest('[data-day]'); if (dy) { monthPick = dy.dataset.day; renderHome(); return; }
     if (e.target.closest('[data-act="new"]')) { $('#btnNew').click(); return; }

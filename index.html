@@ -121,14 +121,16 @@
   <!-- ── STATISTIK ───────────────────────────────────────────── -->
   <section class="view hidden" id="view-stats">
     <div class="wr-slot hidden" id="wrStatEntry"></div>
-    <div class="seg wide" id="statSeg">
-      <button data-k="all" class="on">Gesamt</button>
-      <button data-k="cash">Cash</button>
-      <button data-k="mtt">Turnier</button>
-      <button data-k="casino">Casino</button>
+    <div class="stat-top">
+      <div class="seg wide" id="statSeg">
+        <button data-k="all" class="on">Gesamt</button>
+        <button data-k="cash">Cash</button>
+        <button data-k="mtt">Turnier</button>
+        <button data-k="casino">Casino</button>
+      </div>
+      <button class="stat-filter-btn" id="statFilterBtn" aria-label="Filter">⚙</button>
     </div>
-    <div class="filterbar">
-      <button class="btn btn-sm" id="statFilterBtn">⚙ Filter</button>
+    <div class="filterbar hidden" id="statFilterBar">
       <span class="filterbar-info" id="statFilterInfo"></span>
       <button class="link hidden" id="statFilterClear">Zurücksetzen</button>
     </div>
