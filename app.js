@@ -9,7 +9,7 @@
 const KEY = 'pokertracker.v1';
 /* Bei jeder Änderung hochzählen — wird in den Einstellungen angezeigt,
    damit sich auf dem Handy prüfen lässt, welche Fassung wirklich läuft. */
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.0.1';
 
 /* Darstellung. `bar` ist die Hintergrundfarbe des Themes und landet im
    <meta name="theme-color">, damit die Systemleiste des Handys mitzieht —
@@ -521,10 +521,13 @@ function renderHome() {
   $('#rollGrid').innerHTML = TYPE_KEYS.map((k) => {
     const b = bankroll(k), pr = totalProfit(k), n = sessionsOf(k).length;
     // Nur Anzeige: Ein-/Auszahlungen laufen ausschließlich über die Einstellungen.
+    // Ohne Start-Bankroll und Buchungen ist der Gewinn gleich der Bankroll:
+    // dann nur eine Zahl zeigen, sonst steht derselbe Betrag doppelt da.
+    const same = Math.round(pr * 100) === Math.round(b * 100);
     return `<div class="roll">
       <div class="roll-name">${TYPES[k].label}</div>
       <div class="roll-val">${money(b)}</div>
-      <div class="roll-delta ${cls(pr)}">${n ? signed(pr) : '—'}</div>
+      ${same ? '' : `<div class="roll-delta ${cls(pr)}">${n ? signed(pr) : '—'}</div>`}
     </div>`;
   }).join('');
 
