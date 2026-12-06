@@ -9,7 +9,7 @@
 const KEY = 'pokertracker.v1';
 /* Bei jeder Änderung hochzählen — wird in den Einstellungen angezeigt,
    damit sich auf dem Handy prüfen lässt, welche Fassung wirklich läuft. */
-const APP_VERSION = '2.9.2';
+const APP_VERSION = '3.0.0';
 
 /* Darstellung. `bar` ist die Hintergrundfarbe des Themes und landet im
    <meta name="theme-color">, damit die Systemleiste des Handys mitzieht —
@@ -1209,14 +1209,24 @@ function renderSessions() {
     $('#sessionList').innerHTML = '<div class="empty">Keine Sessions in dieser Kategorie.</div>';
     return;
   }
-  let html = '', lastDay = '';
+  /* Seit 3.0 nach Monaten: eine Karte je Monat mit der Summe im Kopf.
+     Vorher hatte jede Session eine eigene Datumszeile und eine eigene
+     Karte, das Datum stand doppelt da. */
+  const groups = [];
   for (const s of list) {
-    const day = dfLong.format(new Date(s.date));
-    if (day !== lastDay) { html += `<div class="day-head">${day}</div>`; lastDay = day; }
-    html += rowHTML(s);
+    const d = new Date(s.date), k = d.getFullYear() * 12 + d.getMonth();
+    if (!groups.length || groups[groups.length - 1].k !== k) groups.push({ k, d, rows: [] });
+    groups[groups.length - 1].rows.push(s);
   }
-  $('#sessionList').innerHTML = html;
+  $('#sessionList').innerHTML = groups.map((g) => {
+    const sum = g.rows.reduce((a, s) => a + profit(s), 0);
+    return `<div class="mon-head"><span>${esc(dfMonthYear.format(g.d))}</span>
+        <span class="mon-sum"><span class="muted">${plural(g.rows.length, 'Session', 'Sessions')}</span>
+        <b class="${cls(sum)}">${signed(sum)}</b></span></div>
+      <div class="card list mon-card">${g.rows.map(rowHTML).join('')}</div>`;
+  }).join('');
 }
+const dfMonthYear = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric' });
 
 /* ── Gegner-Liste ───────────────────────────────────────────── */
 let playerSort = 'last';
@@ -2706,7 +2716,8 @@ function startTemplate(id) {
   startLive(t.type, Object.assign({ id: uid() }, data), { ago: 0, every: t.stackEvery || 0, tpl: t.name });
 }
 
-function openTemplates() {
+function openTemplates(back) {
+  back = back || openWizPage;          // aus dem Assistenten oder den Einstellungen
   const list = tplsSorted();
   openSheet('Vorlagen', `<div class="wz">
       <div class="wz-q" role="heading" aria-level="2">Vorlagen verwalten</div>
@@ -2718,23 +2729,23 @@ function openTemplates() {
         </div>`).join('')}</div>`
         : wzNote('Noch keine Vorlagen. Auf „Bereit?“ legst Du mit dem Schalter „Als Vorlage speichern“ eine an.')}
     </div>`, null);
-  setSheetBack(() => openWizPage());
-  $('#sheetCancel').onclick = () => openWizPage();
+  setSheetBack(() => back());
+  $('#sheetCancel').onclick = () => back();
   $('#sheetBody').onclick = (e) => {
     const r = e.target.closest('[data-ren]'), d = e.target.closest('[data-del]');
     if (r) {
       const t = db.templates.find((x) => x.id === r.dataset.ren); if (!t) return;
       askText('Vorlage umbenennen', 'Name', { value: t.name, okLabel: 'Übernehmen' }, (v) => {
         if (v.trim()) t.name = v.trim();
-        save(); openTemplates();
-      }, openTemplates);
+        save(); openTemplates(back);
+      }, () => openTemplates(back));
     }
     if (d) {
       const t = db.templates.find((x) => x.id === d.dataset.del); if (!t) return;
       askSheet('Vorlage löschen', `„${t.name}“ wird entfernt. Deine Sessions bleiben.`, 'Löschen', () => {
         db.templates = db.templates.filter((x) => x.id !== t.id);
-        save(); openTemplates(); toast('Vorlage gelöscht');
-      }, openTemplates, true);
+        save(); openTemplates(back); toast('Vorlage gelöscht');
+      }, () => openTemplates(back), true);
     }
   };
 }
@@ -3055,7 +3066,7 @@ const WIZ_PAGES = {
     wire: () => {
       const tp = $('#wzTpl');
       if (tp) tp.onclick = (e) => { const b = e.target.closest('[data-tpl]'); if (b) startTemplate(b.dataset.tpl); };
-      const mg = $('#wzTplManage'); if (mg) mg.onclick = openTemplates;
+      const mg = $('#wzTplManage'); if (mg) mg.onclick = () => openTemplates();
       $('#wzPastToggle').onclick = () => { wiz.pastPick = !wiz.pastPick; openWizPage(); };
       const pl = $('#wzPast');
       if (pl) pl.onclick = (e) => { const b = e.target.closest('[data-copy]'); if (b) copyPast(b.dataset.copy); };
@@ -4290,197 +4301,364 @@ function openStartBankroll(first) {
   if (skip) skip.onclick = () => { db.setup = true; save(); closeSheet(); };
 }
 
-/* ── Einstellungen / Backup ─────────────────────────────────── */
-function openSettings() {
-  openSheet('Einstellungen', `
-    <div class="sec-title">Design</div>
-    <p class="hint" style="margin:8px 0 12px">Klassisch ist das bisherige Design. Die anderen
-      ändern Übersicht, Schrift und Farben. Deine Daten bleiben dabei gleich.</p>
-    <div class="themes" id="uiPick">
-      ${UI_KEYS.map((k) => `
-        <button class="theme-card${db.ui === k ? ' on' : ''}" data-ui-pick="${k}">
-          <span class="tprev u-${k}">
-            <span class="tp-t"></span><span class="tp-s"></span><span class="tp-a"></span>
-            <span class="tp-c"></span><span class="tp-b"></span>
-          </span>
-          <span class="theme-name">
-            <span class="n">${esc(UIS[k].label)}</span>
-            <span class="d">${esc(UIS[k].note)}</span>
-          </span>
-        </button>`).join('')}
-    </div>
-    <div id="themeSec"${db.ui === 'classic' ? '' : ' class="hidden"'}>
-    <div class="divider" style="margin:18px 0"></div>
-    <div class="sec-title">Farbschema</div>
-    <p class="hint" style="margin:8px 0 12px">Tippe einen Stil an — er greift sofort,
-      auch die untere Leiste ändert sich mit.</p>
-    <div class="themes" id="themePick">
-      ${THEME_KEYS.map((k) => `
-        <button class="theme-card${db.theme === k ? ' on' : ''}" data-th="${k}">
-          <span class="tprev t-${k}">
-            <span class="tp-t"></span><span class="tp-s"></span><span class="tp-a"></span>
-            <span class="tp-c"></span><span class="tp-b"></span>
-          </span>
-          <span class="theme-name">
-            <span class="n">${esc(THEMES[k].label)}</span>
-            <span class="d">${esc(THEMES[k].note)}</span>
-          </span>
-        </button>`).join('')}
-    </div>
-    </div>
-    <div class="divider" style="margin:18px 0"></div>
-    <div class="sec-title">Standard für neue Sessions</div>
-    <p class="hint" style="margin:8px 0 12px">Womit „Neue Session“ vorbelegt ist. Ändern
-      kannst Du es dort natürlich weiterhin bei jeder Session.</p>
-    <div class="form-grid" style="margin-bottom:18px">
-      ${segField('setDefType', 'Bereich', TYPE_KEYS.map((k) => [k, TYPES[k].label]), db.defaults.type)}
-      ${pickField('setDefStakes', 'Stakes (Cash Game)', knownStakes(), db.defaults.stakes, 'Andere Stakes')}
-      <label>Buy-in Cash Game (€)<input id="setDefBuyin" type="text" inputmode="decimal" autocomplete="off"
-        value="${esc(commaNum(db.defaults.buyin))}" placeholder="20"></label>
-      ${segField('setDefEvery', 'Stack-Abfrage bei Live-Sessions',
-        [[0, 'Aus'], [15, '15 Min'], [30, '30 Min'], [60, '60 Min']], db.defaults.stackEvery)}
-      ${TYPE_KEYS.map((k) => pickField('setDefLoc_' + k, 'Ort — ' + TYPES[k].label,
-        knownLocations(k), db.defaults.location[k], 'Neuer Ort')).join('')}
-    </div>
-    <div class="divider" style="margin:18px 0"></div>
-    <div class="sec-title">Spielertypen</div>
-    <p class="hint" style="margin:8px 0 12px">Benenne die Typen so, wie Du sie im Kopf hast.
-      Bereits vergebene Einschätzungen bleiben dabei erhalten.</p>
-    <div class="form-grid" style="margin-bottom:10px">
-      ${P_STYLE_KEYS.map((k) => `<label><span class="muted">(${esc(P_STYLES[k].label)})</span>
-        <input id="setStyle_${k}" value="${esc(styleLabel(k))}" placeholder="${esc(P_STYLES[k].label)}" autocomplete="off"></label>`).join('')}
-    </div>
-    <button class="btn btn-block" id="btnStyleReset" style="margin-bottom:18px">Namen zurücksetzen</button>
-    <div class="divider" style="margin:18px 0"></div>
-    <div class="sec-title">Bankroll</div>
-    <p class="hint" style="margin:8px 0 12px">Anfangsstand je Bereich — der Betrag, den Du
-      hattest, bevor Du hier angefangen hast zu tracken.</p>
-    <button class="btn btn-block" id="btnStart" style="margin-bottom:18px">Start-Bankroll festlegen</button>
-    <p class="hint" style="margin:0 0 12px">Ein-/Auszahlung außerhalb einer Session buchen
-      (z.B. Nachschuss oder Entnahme) — je Bereich.</p>
-    <div class="btn-row" id="rollSettingsRow" style="margin-bottom:18px">
-      ${TYPE_KEYS.map((k) => `<button class="btn" data-roll="${k}">${esc(TYPES[k].label)}</button>`).join('')}
-    </div>
-    <div class="divider" style="margin:18px 0"></div>
-    <div class="sec-title">Datensicherung</div>
-    <p class="hint" style="margin:8px 0 12px">Deine Daten liegen nur in diesem Browser.
-      Lade regelmäßig ein Backup herunter — z.B. in Google Drive. Die Datei enthält
-      <b>alles</b>: Sessions, Buchungen, Gegner samt Notizen, Tags, Merkmale, Orte,
-      Stakes, Spielertyp-Namen, Standardwerte, Design, Theme und eine laufende Session.
-      Nach dem Löschen der Browserdaten bekommst Du damit den vollen Stand zurück.</p>
-    <div class="btn-row" style="margin-bottom:8px">
-      <button class="btn" id="btnExport">Backup speichern</button>
-      <button class="btn" id="btnImport">Backup laden</button>
-    </div>
-    <input type="file" id="fileImport" accept="application/json,.json" class="hidden">
-    <div class="divider" style="margin:18px 0"></div>
-    <div class="sec-title">Aus anderem Tracker übernehmen</div>
-    <p class="hint" style="margin:8px 0 12px">CSV mit den Spalten
-      <b>start;end;breakMinutes;location;currency;expenses;profit</b> — die Sessions werden
-      <b>ergänzt</b>, nichts wird überschrieben.</p>
-    <button class="btn btn-block" id="btnCsv">CSV-Datei wählen</button>
-    <input type="file" id="fileCsv" accept="text/csv,.csv" class="hidden">
-    <div class="divider" style="margin:18px 0"></div>
-    <div class="sec-title">Tags verwalten</div>
-    <label style="margin:8px 0 12px">Session-Tags (mit Komma getrennt)
-      <input id="setTags" value="${esc(db.tags.join(', '))}"></label>
-    <label style="margin:8px 0 12px">Gegner-Merkmale (mit Komma getrennt)
-      <input id="setPlayerTags" value="${esc(db.playerTags.join(', '))}"></label>
-    <div class="divider" style="margin:18px 0"></div>
-    <div class="bd" style="margin-bottom:14px">
-      <div class="bd-row"><span>Sessions</span><span class="c"></span><span class="v">${db.sessions.length}</span></div>
-      <div class="bd-row"><span>Buchungen</span><span class="c"></span><span class="v">${db.txns.length}</span></div>
-      <div class="bd-row"><span>Gegner</span><span class="c">${db.players.reduce((a, p) => a + p.notes.length, 0)} Notizen</span><span class="v">${db.players.length}</span></div>
-      <div class="bd-row"><span>Speicher</span><span class="c"></span><span class="v">${nf0.format(new Blob([JSON.stringify(db)]).size / 1024)} KB</span></div>
-      <div class="bd-row" id="verRow"><span>Version</span><span class="c"></span><span class="v">${APP_VERSION}</span></div>
-      <div class="bd-row"><span>Offline-Cache</span><span class="c"></span><span class="v" id="swState">—</span></div>
-    </div>
-    <button class="btn btn-block" id="btnUpdate" style="margin-bottom:18px">Nach Update suchen</button>
-    <button class="btn btn-danger btn-block" id="btnWipe">Alle Daten löschen</button>
+/* ── Einstellungen ──────────────────────────────────────────────
+   Seit 3.0 eine Übersicht mit Gruppen statt eines langen Blatts. Jede
+   Zeile nennt rechts den aktuellen Wert und öffnet eine Unterseite; der
+   Zurück-Pfeil führt von dort wieder zur Übersicht. Was sich antippen
+   lässt (Design, Farbschema, Stack-Abfrage, Tags), gilt sofort. Nur
+   Unterseiten mit Eingaben haben einen Sichern-Knopf.
+   sheetKind 'settings' bzw. 'settings:<seite>' → restoreSheet() öffnet
+   nach einem Neuladen dieselbe Seite wieder. */
+
+/* Lucide-Symbole (ISC), nur die Pfade. */
+const SET_IC = {
+  design: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>',
+  theme: '<circle cx="12" cy="12" r="10"/><path d="M12 18a6 6 0 0 0 0-12v12z"/>',
+  defaults: '<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>',
+  stack: '<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>',
+  templates: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
+  tags: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+  styles: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  traits: '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
+  bankroll: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  recap: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+  play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  backup: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  csv: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
+  wipe: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
+  update: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  about: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  chev: '<path d="m9 18 6-6-6-6"/>',
+};
+const setIcon = (k, c) => `<svg class="${c || 'set-ic'}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SET_IC[k]}</svg>`;
+
+/* Titel der Unterseiten. Die Reihenfolge der Übersicht steht in settingsMenu(). */
+const SET_TITLES = {
+  design: 'Design', theme: 'Farbschema', defaults: 'Standardwerte', stack: 'Stack-Abfrage',
+  tags: 'Session-Tags', styles: 'Spielertypen', traits: 'Gegner-Merkmale',
+  bankroll: 'Bankroll', recap: 'Rückblicke', backup: 'Backup', csv: 'Aus anderem Tracker',
+  about: 'Über die App',
+};
+const STACK_OPTS = [[0, 'Aus'], [15, 'Alle 15 Minuten'], [30, 'Alle 30 Minuten'], [60, 'Jede Stunde']];
+
+/** Eine Zeile der Übersicht: Symbol, Name, Wert rechts, Pfeil. */
+function setRow(k, label, value, o) {
+  o = o || {};
+  const attr = o.attr || `data-set-page="${k}"`;
+  return `<button type="button" class="set-row${o.danger ? ' danger' : ''}" ${attr}>
+      ${setIcon(o.icon || k)}
+      <span class="set-l">${esc(label)}</span>
+      ${value != null && value !== '' ? `<span class="set-v">${esc(value)}</span>` : ''}
+      ${o.noChev ? '' : setIcon('chev', 'set-chev')}
+    </button>`;
+}
+const setGroup = (title, rows) =>
+  `${title ? `<div class="set-gt">${esc(title)}</div>` : ''}<div class="set-group">${rows.join('')}</div>`;
+
+/** Wie lange das letzte Backup her ist, für die Übersicht. */
+function backupAgo() {
+  if (!db.lastBackup) return 'noch nie';
+  const d = Math.floor((Date.now() - new Date(db.lastBackup)) / 864e5);
+  return d <= 0 ? 'heute' : d === 1 ? 'gestern' : `vor ${d} Tagen`;
+}
+
+/** Einstieg: ohne Argument die Übersicht, sonst direkt eine Unterseite. */
+function openSettings(page) {
+  if (page && SET_PAGES[page]) { SET_PAGES[page](); sheetKind = 'settings:' + page; return; }
+  settingsMenu();
+}
+
+function settingsMenu() {
+  const def = db.defaults;
+  const years = wrYears();
+  const classic = db.ui === 'classic';
+  openSheet('Einstellungen', `<div class="set">
+    ${setGroup('Darstellung', [
+      setRow('design', 'Design', UIS[db.ui].label),
+      setRow('theme', 'Farbschema', classic ? THEMES[db.theme].label : 'vom Design'),
+    ])}
+    ${setGroup('Neue Sessions', [
+      setRow('defaults', 'Standardwerte', `${TYPES[def.type].label}, ${money(def.buyin)}`),
+      setRow('stack', 'Stack-Abfrage', def.stackEvery ? `${def.stackEvery} Min` : 'Aus'),
+      setRow('templates', 'Vorlagen', String(db.templates.length), { attr: 'data-set-act="templates"' }),
+      setRow('tags', 'Session-Tags', String(db.tags.length)),
+    ])}
+    ${setGroup('Gegner', [
+      setRow('styles', 'Spielertypen', String(P_STYLE_KEYS.length)),
+      setRow('traits', 'Merkmale', String(db.playerTags.length)),
+    ])}
+    ${setGroup('Geld und Rückblick', [
+      setRow('bankroll', 'Bankroll', money(bankroll('all'))),
+      setRow('recap', 'Rückblicke', years.length ? 'Wrapped ' + years[0] : 'noch keiner'),
+    ])}
+    ${setGroup('Daten', [
+      setRow('backup', 'Backup', backupAgo()),
+      setRow('csv', 'Aus anderem Tracker', ''),
+    ])}
+    ${setGroup('App', [
+      setRow('update', 'Nach Update suchen', APP_VERSION, { attr: 'data-set-act="update"', noChev: true }),
+      setRow('about', 'Über die App', ''),
+    ])}
+    ${setGroup('', [
+      setRow('wipe', 'Alle Daten löschen', '', { attr: 'data-set-act="wipe"', danger: true, noChev: true }),
+    ])}
     <p class="credit">Gebaut von Kilian</p>
-  `, () => {
-    const split = (id) => $(id).value.split(',').map((t) => t.trim()).filter(Boolean);
-    db.tags = split('#setTags');
-    db.playerTags = split('#setPlayerTags');
-
-    db.defaults.type = readPick('setDefType') || db.defaults.type;
-    db.defaults.stakes = readPick('setDefStakes');
-    rememberStakes(db.defaults.stakes);
-    if (num($('#setDefBuyin').value) > 0) db.defaults.buyin = num($('#setDefBuyin').value);
-    db.defaults.stackEvery = Number(readPick('setDefEvery')) || 0;
-    TYPE_KEYS.forEach((k) => {
-      const loc = readPick('setDefLoc_' + k);
-      db.defaults.location[k] = loc;
-      rememberLocation(k, loc);
-    });
-
-    // Leeres Feld heißt „wieder den vorgegebenen Namen benutzen" — dann gar
-    // nichts speichern, sonst stünde später ein leerer Knopf im Profil.
-    db.styleNames = {};
-    P_STYLE_KEYS.forEach((k) => {
-      const v = $('#setStyle_' + k).value.trim();
-      if (v && v !== P_STYLES[k].label) db.styleNames[k] = v;
-    });
-
-    save(); closeSheet(); render(); toast('Gespeichert');
-  });
+  </div>`, null);
   sheetKind = 'settings';
-
-  TYPE_KEYS.forEach((k) => wirePick('setDefLoc_' + k));
-  wirePick('setDefStakes');
-  wireSegField('setDefType');
-  wireSegField('setDefEvery');
-  $('#btnStyleReset').onclick = () => {
-    P_STYLE_KEYS.forEach((k) => { $('#setStyle_' + k).value = P_STYLES[k].label; });
-    toast('Namen zurückgesetzt — noch sichern');
+  $('#sheetBody').onclick = (e) => {
+    const p = e.target.closest('[data-set-page]');
+    if (p) { openSettings(p.dataset.setPage); return; }
+    const a = e.target.closest('[data-set-act]'); if (!a) return;
+    const act = a.dataset.setAct;
+    if (act === 'templates') openTemplates(() => openSettings());
+    if (act === 'update') checkForUpdate();
+    if (act === 'wipe') askWipe();
   };
+}
 
-  /* Theme sofort anwenden statt erst beim Sichern — der Sinn der Auswahl ist ja,
-     das Ergebnis zu sehen. Das Sheet bleibt dabei offen. */
-  $('#themePick').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-th]'); if (!b) return;
-    applyTheme(b.dataset.th); save();
-    $$('.theme-card', $('#themePick')).forEach((c) => c.classList.toggle('on', c === b));
-  });
-  // Design ebenso sofort, die Übersicht hinter dem Sheet zieht gleich mit.
-  $('#uiPick').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-ui-pick]'); if (!b) return;
-    applyUi(b.dataset.uiPick); save();
-    $$('.theme-card', $('#uiPick')).forEach((c) => c.classList.toggle('on', c === b));
-    $('#themeSec').classList.toggle('hidden', db.ui !== 'classic');
-    if (view === 'home') $('#viewTitle').textContent = db.ui === 'classic' ? TITLES.home : '';
-    render();
-  });
+/** Unterseite öffnen: Zurück-Pfeil zur Übersicht, X schließt alles. */
+function setPage(page, html, saveFn, saveLabel) {
+  openSheet(SET_TITLES[page], `<div class="set">${html}</div>`, saveFn, saveLabel);
+  setSheetBack(() => openSettings());
+}
+const setNote = (t) => `<p class="set-note">${t}</p>`;
 
-  $('#btnStart').onclick = () => openStartBankroll(false);
-  $('#rollSettingsRow').onclick = (e) => {
-    const b = e.target.closest('[data-roll]'); if (!b) return;
-    openBankroll(b.dataset.roll);
+/** Auswahlliste mit Haken, greift sofort. */
+const setOpts = (id, opts, cur) => `<div class="set-group" id="${id}">${opts.map(([v, l, sub]) =>
+  `<button type="button" class="set-row set-opt${String(v) === String(cur) ? ' on' : ''}" data-val="${esc(v)}">
+     <span class="set-l">${esc(l)}${sub ? `<small>${esc(sub)}</small>` : ''}</span>${setIcon('check', 'set-check')}
+   </button>`).join('')}</div>`;
+
+/** Karten mit Vorschau, wie bisher; `kind` 'ui' oder 'th'. */
+function lookCards(kind) {
+  const keys = kind === 'ui' ? UI_KEYS : THEME_KEYS, src = kind === 'ui' ? UIS : THEMES;
+  const cur = kind === 'ui' ? db.ui : db.theme;
+  return `<div class="themes" id="${kind}Pick">${keys.map((k) => `
+    <button class="theme-card${cur === k ? ' on' : ''}" data-look="${k}">
+      <span class="tprev ${kind === 'ui' ? 'u' : 't'}-${k}">
+        <span class="tp-t"></span><span class="tp-s"></span><span class="tp-a"></span>
+        <span class="tp-c"></span><span class="tp-b"></span>
+      </span>
+      <span class="theme-name"><span class="n">${esc(src[k].label)}</span><span class="d">${esc(src[k].note)}</span></span>
+    </button>`).join('')}</div>`;
+}
+
+const SET_PAGES = {
+  design() {
+    setPage('design', `${setNote('Klassisch ist das bisherige Design mit wählbarem Farbschema. Die anderen bringen eigene Farben, Schrift und Übersicht mit. Deine Daten bleiben gleich.')}
+      ${lookCards('ui')}`);
+    $('#uiPick').onclick = (e) => {
+      const b = e.target.closest('[data-look]'); if (!b) return;
+      applyUi(b.dataset.look); save();
+      $$('.theme-card', $('#uiPick')).forEach((c) => c.classList.toggle('on', c === b));
+      if (view === 'home') $('#viewTitle').textContent = db.ui === 'classic' ? TITLES.home : '';
+      render();
+    };
+  },
+
+  theme() {
+    if (db.ui !== 'classic') {
+      setPage('theme', `${setNote(`Das Design „${esc(UIS[db.ui].label)}“ bringt eigene Farben mit. Farbschemata gibt es nur im Design Klassisch.`)}
+        <button class="btn btn-block" id="setToClassic">Zu Klassisch wechseln</button>`);
+      $('#setToClassic').onclick = () => { applyUi('classic'); save(); render(); openSettings('theme'); };
+      return;
+    }
+    setPage('theme', `${setNote('Tippe ein Farbschema an. Es greift sofort, auch für die untere Leiste.')}${lookCards('th')}`);
+    $('#thPick').onclick = (e) => {
+      const b = e.target.closest('[data-look]'); if (!b) return;
+      applyTheme(b.dataset.look); save();
+      $$('.theme-card', $('#thPick')).forEach((c) => c.classList.toggle('on', c === b));
+    };
+  },
+
+  defaults() {
+    const d = db.defaults;
+    setPage('defaults', `${setNote('Damit ist „Neue Session“ vorbelegt. Bei jeder Session lässt es sich weiter ändern.')}
+      <div class="form-grid">
+        ${segField('setDefType', 'Bereich', TYPE_KEYS.map((k) => [k, TYPES[k].label]), d.type)}
+        ${pickField('setDefStakes', 'Stakes (Cash Game)', knownStakes(), d.stakes, 'Andere Stakes')}
+      </div>
+      <div class="set-gt">Buy-in Cash Game</div>
+      ${amtPick('setDefBuyin', d.buyin, { presets: [[10, ''], [20, ''], [30, ''], [50, '']], steps: [-5, 5], min: 1, labels: false })}
+      <div class="form-grid" style="margin-top:14px">
+        ${TYPE_KEYS.map((k) => pickField('setDefLoc_' + k, 'Ort ' + TYPES[k].label,
+          knownLocations(k), d.location[k], 'Neuer Ort')).join('')}
+      </div>`, () => {
+      d.type = readPick('setDefType') || d.type;
+      d.stakes = readPick('setDefStakes');
+      rememberStakes(d.stakes);
+      if (amtValue('setDefBuyin') > 0) d.buyin = amtValue('setDefBuyin');
+      TYPE_KEYS.forEach((k) => {
+        const loc = readPick('setDefLoc_' + k);
+        d.location[k] = loc;
+        rememberLocation(k, loc);
+      });
+      save(); render(); openSettings(); toast('Standardwerte gespeichert');
+    });
+    wireSegField('setDefType');
+    wirePick('setDefStakes');
+    TYPE_KEYS.forEach((k) => wirePick('setDefLoc_' + k));
+    wireAmt('setDefBuyin', null, null);
+  },
+
+  stack() {
+    setPage('stack', `${setNote('Wie oft eine laufende Session nach Deinem Stack fragt. Gilt für neue Sessions, im Live-Bildschirm und in Vorlagen lässt es sich einzeln ändern.')}
+      ${setOpts('setStack', STACK_OPTS, db.defaults.stackEvery)}`);
+    $('#setStack').onclick = (e) => {
+      const b = e.target.closest('[data-val]'); if (!b) return;
+      db.defaults.stackEvery = Number(b.dataset.val) || 0; save();
+      $$('.set-opt', $('#setStack')).forEach((x) => x.classList.toggle('on', x === b));
+    };
+  },
+
+  tags() { tagEditor('tags', 'tags', 'Bausteine für die Notiz einer Session. Sie dienen zugleich als Filter in der Statistik.', 'Tag'); },
+  traits() { tagEditor('traits', 'playerTags', 'Bausteine für Gegner-Notizen, z. B. „Callt zu viel“. Sie erscheinen beim Beobachten am Tisch.', 'Merkmal'); },
+
+  styles() {
+    setPage('styles', `${setNote('Benenne die Typen so, wie Du sie im Kopf hast. Vergebene Einschätzungen bleiben erhalten.')}
+      <div class="set-group">
+        ${P_STYLE_KEYS.map((k) => `<label class="set-field"><span>${esc(P_STYLES[k].label)}</span>
+          <input id="setStyle_${k}" value="${esc(styleLabel(k))}" placeholder="${esc(P_STYLES[k].label)}" autocomplete="off" enterkeyhint="next"></label>`).join('')}
+      </div>
+      <button class="btn btn-block" id="btnStyleReset" style="margin-top:14px">Namen zurücksetzen</button>
+      ${setNote('Links steht der vorgegebene Name. Ein leeres Feld nimmt wieder ihn.')}`, () => {
+      // Leeres Feld heißt „wieder den vorgegebenen Namen benutzen".
+      db.styleNames = {};
+      P_STYLE_KEYS.forEach((k) => {
+        const v = $('#setStyle_' + k).value.trim();
+        if (v && v !== P_STYLES[k].label) db.styleNames[k] = v;
+      });
+      save(); render(); openSettings(); toast('Spielertypen gespeichert');
+    });
+    $('#btnStyleReset').onclick = () => {
+      P_STYLE_KEYS.forEach((k) => { $('#setStyle_' + k).value = P_STYLES[k].label; });
+      toast('Zurückgesetzt, noch sichern');
+    };
+  },
+
+  bankroll() {
+    const st = TYPE_KEYS.reduce((a, k) => a + (startTxn(k) ? num(startTxn(k).amount) : 0), 0);
+    setPage('bankroll', `${setNote('Ein- und Auszahlungen außerhalb einer Session, z. B. Nachschuss oder Entnahme. Tippe einen Bereich an.')}
+      <div class="set-group">${TYPE_KEYS.map((k) =>
+        setRow('bankroll', TYPES[k].label, money(bankroll(k)), { attr: `data-roll="${k}"` })).join('')}</div>
+      <div class="set-gt">Anfang</div>
+      <div class="set-group">${setRow('flag', 'Start-Bankroll', st ? money(st) : 'nicht gesetzt', { attr: 'data-start' })}</div>
+      ${setNote('Der Betrag, den Du hattest, bevor Du mit dem Tracken angefangen hast.')}`);
+    $('#sheetBody').onclick = (e) => {
+      const r = e.target.closest('[data-roll]');
+      if (r) { openBankroll(r.dataset.roll); setSheetBack(() => openSettings('bankroll')); return; }
+      if (e.target.closest('[data-start]')) { openStartBankroll(false); setSheetBack(() => openSettings('bankroll')); }
+    };
+  },
+
+  recap() {
+    const years = wrYears();
+    const nowY = wrYear();
+    // Im Dezember fehlt nur noch eine Session in diesem Jahr, sonst das Datum.
+    const soon = wrSeason() ? `Wrapped ${nowY} erscheint, sobald Du in diesem Jahr eine Session erfasst hast.`
+      : `Wrapped ${nowY} erscheint am 1. Dezember.`;
+    setPage('recap', `${setNote('Dein Pokerjahr als Story. Jedes abgeschlossene Jahr bleibt hier abrufbar, das laufende kommt ab dem 1. Dezember dazu.')}
+      ${years.length ? `<div class="set-group">${years.map((y) => {
+        const n = wrSessions(y).length, p = wrSessions(y).reduce((a, s) => a + profit(s), 0);
+        return `<button type="button" class="set-row set-wr" data-wr-open="${y}">
+          <span class="set-wr-y num">${y}</span>
+          <span class="set-l">Wrapped ${y}<small>${plural(n, 'Session', 'Sessions')}, <span class="${cls(p)}">${signed(p)}</span></small></span>
+          <span class="set-wr-go">${setIcon('play', 'set-ic')}</span>
+        </button>`;
+      }).join('')}</div>`
+      : `<div class="set-group"><div class="set-empty">Noch kein Rückblick. ${soon}</div></div>`}
+      ${years.length && !years.includes(nowY) ? setNote(soon) : ''}`);
+  },
+
+  backup() {
+    setPage('backup', `
+      <div class="set-group"><div class="set-kv"><span>Letztes Backup</span><b>${db.lastBackup ? esc(dfLong.format(new Date(db.lastBackup))) : 'noch nie'}</b></div></div>
+      ${setNote('Deine Daten liegen nur in diesem Browser. Speichere regelmäßig ein Backup, z. B. in Google Drive. Die Datei enthält alles: Sessions, Buchungen, Gegner mit Notizen, Vorlagen, Tags, Orte, Standardwerte, Design und eine laufende Session.')}
+      <div class="btn-row">
+        <button class="btn btn-primary" id="btnExport">Backup speichern</button>
+        <button class="btn" id="btnImport">Backup laden</button>
+      </div>
+      <input type="file" id="fileImport" accept="application/json,.json" class="hidden">
+      ${setNote('Laden ersetzt die jetzigen Daten. Vorher zeigt die App, was in der Datei steckt.')}`);
+    $('#btnExport').onclick = () => { exportBackup(); openSettings('backup'); };
+    $('#btnImport').onclick = () => $('#fileImport').click();
+    $('#fileImport').onchange = (e) => importBackup(e.target.files[0]);
+  },
+
+  csv() {
+    setPage('csv', `${setNote('CSV mit den Spalten <b>start;end;breakMinutes;location;currency;expenses;profit</b>. Die Sessions werden ergänzt, nichts wird überschrieben. Vor dem Import zeigt die App eine Vorschau.')}
+      <button class="btn btn-primary btn-block" id="btnCsv">CSV-Datei wählen</button>
+      <input type="file" id="fileCsv" accept="text/csv,.csv" class="hidden">`);
+    $('#btnCsv').onclick = () => $('#fileCsv').click();
+    $('#fileCsv').onchange = (e) => readCsv(e.target.files[0]);
+  },
+
+  about() {
+    setPage('about', `<div class="set-group">
+        <div class="set-kv"><span>Sessions</span><b class="num">${db.sessions.length}</b></div>
+        <div class="set-kv"><span>Buchungen</span><b class="num">${db.txns.length}</b></div>
+        <div class="set-kv"><span>Gegner</span><b class="num">${db.players.length} <small>${plural(db.players.reduce((a, p) => a + p.notes.length, 0), 'Notiz', 'Notizen')}</small></b></div>
+        <div class="set-kv"><span>Speicher</span><b class="num">${nf0.format(new Blob([JSON.stringify(db)]).size / 1024)} KB</b></div>
+      </div>
+      <div class="set-gt">Version</div>
+      <div class="set-group">
+        <div class="set-kv" id="verRow"><span>Version</span><b class="num">${APP_VERSION}</b></div>
+        <div class="set-kv"><span>Offline-Cache</span><b id="swState">…</b></div>
+      </div>
+      <button class="btn btn-block" id="btnUpdate" style="margin-top:14px">Nach Update suchen</button>
+      <p class="credit">Gebaut von Kilian</p>`);
+    showSwState();
+    $('#btnUpdate').onclick = checkForUpdate;
+  },
+};
+
+/** Liste aus Bausteinen (Session-Tags, Gegner-Merkmale): Antippen entfernt
+    nach Rückfrage, Hinzufügen fragt den Namen ab. Greift sofort. */
+function tagEditor(page, field, note, word) {
+  const list = db[field];
+  setPage(page, `${setNote(note)}
+    <div class="set-tags" id="setTagList">${list.map((t, i) =>
+      `<button type="button" class="set-tag" data-i="${i}" aria-label="${esc(t)} entfernen">${esc(t)}<span aria-hidden="true">×</span></button>`).join('')}
+      <button type="button" class="set-tag add" id="setTagAdd">+ ${esc(word)}</button>
+    </div>
+    ${setNote('Antippen entfernt einen Baustein. Bereits erfasste Sessions und Notizen behalten ihn.')}`);
+  sheetKind = 'settings:' + page;
+  $('#setTagList').onclick = (e) => {
+    if (e.target.closest('#setTagAdd')) {
+      askText(word + ' hinzufügen', 'Name', { okLabel: 'Hinzufügen' }, (v) => {
+        v = v.trim();
+        if (v && !list.includes(v)) { list.push(v); save(); }
+        openSettings(page);
+      }, () => openSettings(page));
+      return;
+    }
+    const b = e.target.closest('[data-i]'); if (!b) return;
+    const t = list[+b.dataset.i];
+    askSheet(word + ' entfernen', `„${t}“ verschwindet aus der Auswahl.`, 'Entfernen', () => {
+      db[field] = db[field].filter((x) => x !== t);
+      save(); openSettings(page); toast(word + ' entfernt');
+    }, () => openSettings(page), true);
   };
-  $('#btnExport').onclick = exportBackup;
-  $('#btnImport').onclick = () => $('#fileImport').click();
-  $('#fileImport').onchange = (e) => importBackup(e.target.files[0]);
-  $('#btnCsv').onclick = () => $('#fileCsv').click();
-  $('#fileCsv').onchange = (e) => readCsv(e.target.files[0]);
-  showSwState();
-  $('#btnUpdate').onclick = checkForUpdate;
-  $('#btnWipe').onclick = () => {
-    askSheet('Alle Daten löschen',
-      `${plural(db.sessions.length, 'Session', 'Sessions')}, ${plural(db.txns.length, 'Buchung', 'Buchungen')} `
-      + `und ${plural(db.players.length, 'Gegner-Profil', 'Gegner-Profile')} werden gelöscht. `
-      + 'Das lässt sich nicht rückgängig machen — zieh vorher ein Backup.',
-      'Alles löschen', () => {
-        db.sessions = []; db.txns = []; db.live = null; db.players = []; db.setup = false;
-        // Die gesammelten Orte und Stakes stammen aus genau diesen Sessions —
-        // sie stehen zu lassen wäre kein „alles gelöscht". Die Vorbelegung
-        // zeigt dann auf etwas, das es nicht mehr gibt, und muss mit weg.
-        db.locations = { cash: [], mtt: [], casino: [] };
-        db.stakesList = [];
-        db.defaults.stakes = '';
-        db.defaults.location = { cash: '', mtt: '', casino: '' };
-        save(); closeSheet(); render(); toast('Alle Daten gelöscht');
-      }, openSettings, true);
-  };
+}
+
+function askWipe() {
+  askSheet('Alle Daten löschen',
+    `${plural(db.sessions.length, 'Session', 'Sessions')}, ${plural(db.txns.length, 'Buchung', 'Buchungen')} `
+    + `und ${plural(db.players.length, 'Gegner-Profil', 'Gegner-Profile')} werden gelöscht. `
+    + 'Das lässt sich nicht rückgängig machen. Speichere vorher ein Backup.',
+    'Alles löschen', () => {
+      db.sessions = []; db.txns = []; db.live = null; db.players = []; db.setup = false;
+      // Orte und Stakes stammen aus genau diesen Sessions, die Vorbelegung
+      // zeigte sonst auf etwas, das es nicht mehr gibt.
+      db.locations = { cash: [], mtt: [], casino: [] };
+      db.stakesList = [];
+      db.defaults.stakes = '';
+      db.defaults.location = { cash: '', mtt: '', casino: '' };
+      save(); closeSheet(); render(); toast('Alle Daten gelöscht');
+    }, () => openSettings(), true);
 }
 
 /** Was alles in einem Datensatz steckt — für die Bestätigung beim Import und
@@ -4547,8 +4725,8 @@ function importBackup(file) {
           monthView = null; monthPick = null;
           $('#viewTitle').textContent = view === 'home' && db.ui !== 'classic' ? '' : TITLES[view];
           save(); closeSheet(); render(); toast('Backup geladen');
-        }, openSettings);
-    } catch (e) { infoSheet('Import fehlgeschlagen', e.message, openSettings); }
+        }, () => openSettings('backup'));
+    } catch (e) { infoSheet('Import fehlgeschlagen', e.message, () => openSettings('backup')); }
   };
   r.readAsText(file);
 }
@@ -4723,12 +4901,12 @@ function readCsv(file) {
   r.onload = () => {
     let rows;
     try { rows = parseCsv(r.result); }
-    catch (e) { infoSheet('CSV nicht lesbar', e.message, openSettings); return; }
+    catch (e) { infoSheet('CSV nicht lesbar', e.message, () => openSettings('csv')); return; }
     const valid = rows.filter((x) => x.start && !isNaN(new Date(x.start)));
     if (!valid.length) {
       infoSheet('Keine Sessions gefunden',
         'In der Datei steht keine Zeile mit einer brauchbaren Spalte „start“. Erwartet werden die Spalten start;end;breakMinutes;location;currency;expenses;profit.',
-        openSettings);
+        () => openSettings('csv'));
       return;
     }
 
@@ -5096,7 +5274,7 @@ function restoreSheet(sh) {
     if (!TYPES[id]) return false;
     openBankroll(id);
   } else if (kind === 'settings') {
-    openSettings();
+    openSettings(id);
   } else return false;
 
   const body = $('#sheetBody');
@@ -5138,7 +5316,7 @@ function wire() {
   });
   $('#btnNew').onclick = () => (db.live ? openLive() : newSession());
   $('#btnNewPlayer').onclick = newPlayerSheet;
-  $('#btnSettings').onclick = openSettings;
+  $('#btnSettings').onclick = () => openSettings();
   $('#liveOpen').onclick = openLive;
   $('#sheetCancel').onclick = closeSheet;
   // Wie Abbrechen, nicht closeSheet: eine Rückfrage über einem Formular

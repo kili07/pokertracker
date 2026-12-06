@@ -2362,3 +2362,127 @@ button.lv-row:active{background:var(--surface-2)}
 .lv-cnt button::after{content:"";position:absolute;inset:-3px 0}
 .lv-cnt button.m{color:var(--down)}
 .lv-cnt button:active{opacity:.7}
+
+/* ── Einstellungen (3.0): Übersicht mit Gruppen, Unterseiten ───
+   Nur Tokens, damit alle Themes und Designs mitziehen. */
+.set{display:flex;flex-direction:column}
+.set-gt{
+  font-size:12.5px;color:var(--muted);font-weight:600;
+  margin:18px 4px 7px;
+}
+.set > .set-gt:first-child{margin-top:2px}
+.set-group{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  overflow:hidden;box-shadow:var(--shadow-1);
+}
+.set-row{
+  display:flex;align-items:center;gap:12px;width:100%;min-height:52px;
+  padding:12px 14px;background:none;border:0;border-bottom:1px solid var(--line-soft);
+  color:var(--text);text-align:left;font-size:15px;
+  transition:background var(--fast);
+}
+.set-row:last-child{border-bottom:0}
+.set-row:active{background:var(--surface-2)}
+.set-ic{width:20px;height:20px;flex:none;color:var(--text-2)}
+.set-l{flex:1;min-width:0;font-weight:550}
+.set-l small{display:block;font-size:12.5px;color:var(--muted);font-weight:450;margin-top:2px}
+.set-v{
+  flex:none;max-width:48%;color:var(--muted);font-size:14px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;
+}
+.set-chev{width:16px;height:16px;flex:none;color:var(--muted);margin-right:-4px}
+.set-row.danger{color:var(--down);justify-content:flex-start}
+.set-row.danger .set-ic{color:var(--down)}
+.set-note{font-size:13px;color:var(--muted);line-height:1.5;margin:10px 4px 12px;overflow-wrap:anywhere}
+.set > .set-note:first-child{margin-top:0}
+
+/* Auswahlliste mit Haken */
+.set-check{width:18px;height:18px;flex:none;color:var(--accent);opacity:0}
+.set-opt.on .set-check{opacity:1}
+.set-opt.on .set-l{font-weight:650}
+
+/* Werte-Zeilen (Über die App, Backup) */
+.set-kv{
+  display:flex;justify-content:space-between;align-items:baseline;gap:12px;
+  padding:13px 14px;border-bottom:1px solid var(--line-soft);font-size:14.5px;
+}
+.set-kv:last-child{border-bottom:0}
+.set-kv span{color:var(--text-2)}
+.set-kv b{font-weight:650;text-align:right}
+.set-kv b small{color:var(--muted);font-weight:450;font-size:12.5px;margin-left:4px}
+.set-kv .v.down,.set-kv .down{color:var(--down)}
+.set-empty{padding:16px 14px;color:var(--muted);font-size:14px;line-height:1.5}
+
+/* Rückblicke: Jahreszahl als Marke, Start rechts */
+.set-wr{min-height:64px}
+.set-wr-y{
+  flex:none;width:52px;height:40px;border-radius:var(--r-sm);display:grid;place-items:center;
+  font-weight:750;font-size:14px;letter-spacing:-.01em;
+  background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);
+}
+.set-wr-go{
+  flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;
+  background:var(--surface-2);
+}
+.set-wr-go .set-ic{width:14px;height:14px;color:var(--text)}
+
+/* Bausteine (Tags, Merkmale) */
+.set-tags{display:flex;flex-wrap:wrap;gap:8px}
+.set-tag{
+  display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:8px 12px;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r-pill);
+  color:var(--text);font-size:14px;font-weight:550;
+}
+.set-tag span{color:var(--muted);font-size:16px;line-height:1}
+.set-tag:active{background:var(--surface-2)}
+.set-tag.add{color:var(--accent);border-style:dashed;background:none}
+.set-group + .set-group{margin-top:22px}
+/* Eingabe in einer Gruppe: Vorgabe links, Feld rechts */
+.set-field{
+  display:grid;grid-template-columns:96px 1fr;align-items:center;gap:10px;
+  padding:6px 8px 6px 14px;border-bottom:1px solid var(--line-soft);margin:0;
+  font-size:14px;color:var(--muted);font-weight:550;
+}
+.set-field:last-child{border-bottom:0}
+.set-field input{background:none;border-color:transparent;padding:10px;font-weight:600}
+.set-field input:focus{background:var(--bg-elev)}
+
+/* ── Sessions nach Monaten (3.0) ───────────────────────────── */
+/* Titel und Unterzeile immer untereinander. Als Inline-Elemente standen
+   sie nebeneinander, sobald beide in eine Zeile passten. */
+.row-t,.row-s{display:block}
+.mon-list{display:flex;flex-direction:column}
+.mon-head{
+  display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+  padding:14px 4px 7px;font-size:13px;font-weight:650;color:var(--text-2);
+}
+.mon-list > .mon-head:first-child{padding-top:2px}
+.mon-sum{display:flex;gap:8px;align-items:baseline;font-size:12.5px;font-variant-numeric:tabular-nums}
+.mon-sum .muted{color:var(--muted);font-weight:500}
+.mon-sum b{font-weight:680}
+.mon-card{padding:2px 13px}
+.mon-card .row{padding:11px 0}
+.mon-card .row:last-child{border-bottom:0}
+
+/* ── Equity (3.0): Board auf dem Filz, Hände darunter ──────── */
+.ev-felt{
+  background:var(--felt);border-radius:var(--r);padding:12px 12px 14px;
+  border:1px solid color-mix(in srgb,var(--up) 22%,var(--line));
+  display:flex;flex-direction:column;align-items:center;gap:10px;
+}
+.ev-felt-l{font-size:12px;font-weight:600;color:var(--text-2);align-self:flex-start}
+.ev-felt-l span{color:var(--muted);font-weight:500;margin-left:4px}
+.ev-felt .slot{
+  background:color-mix(in srgb,var(--bg) 35%,transparent);
+  border-color:color-mix(in srgb,var(--text) 22%,transparent);
+}
+.ev-felt .slot.filled{background:var(--card-face);border-color:var(--card-edge)}
+.ev-hands{display:flex;flex-direction:column;margin-top:6px}
+.ev-hands .ev-row{margin:0;padding:12px 0;border-bottom:1px solid var(--line-soft)}
+.ev-hands .ev-row:last-child{border-bottom:0}
+.ev-hands .ev-label{font-size:13.5px;color:var(--text);font-weight:600;width:96px}
+.ev-hands .ev-eq{font-size:20px;letter-spacing:-.02em;min-width:72px}
+.ev-eq.up{color:var(--up)} .ev-eq.down{color:var(--muted)}
+/* Leerer Platz: ein kleines Plus statt nur Strichlinie */
+.slot:not(.filled)::before{content:'+';font-size:18px;font-weight:500;color:var(--muted)}
+.ev-card .eqbar{margin-top:8px}

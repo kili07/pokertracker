@@ -102,7 +102,7 @@
       <button data-k="mtt">Turnier</button>
       <button data-k="casino">Casino</button>
     </div>
-    <div id="sessionList" class="list list-full"></div>
+    <div id="sessionList" class="mon-list"></div>
   </section>
 
   <!-- ── GEGNER ──────────────────────────────────────────────── -->
@@ -137,40 +137,41 @@
 
   <!-- ── EV / EQUITY ─────────────────────────────────────────── -->
   <section class="view hidden" id="view-ev">
-    <div class="card">
-      <div class="card-head"><h2>Equity-Rechner</h2>
+    <!-- 3.0: Board oben auf dem Filz, darunter die beiden Hände mit ihrer
+         Equity in derselben Zeile. IDs unverändert, app.js bleibt gleich. -->
+    <div class="card ev-card">
+      <div class="card-head"><h2>Equity</h2>
         <button class="link" id="evClear">Zurücksetzen</button></div>
 
-      <div class="ev-row">
-        <div class="ev-label">Deine Hand</div>
-        <div class="slots" data-group="hero">
-          <button class="slot" data-slot="h0"></button>
-          <button class="slot" data-slot="h1"></button>
-        </div>
-        <div class="ev-eq" id="eqHero">–</div>
-      </div>
-
-      <div class="ev-vs">vs.</div>
-
-      <div class="ev-row">
-        <div class="ev-label">Gegner</div>
-        <div class="slots" data-group="villain">
-          <button class="slot" data-slot="v0"></button>
-          <button class="slot" data-slot="v1"></button>
-        </div>
-        <div class="ev-eq" id="eqVill">–</div>
-      </div>
-
-      <div class="ev-board">
-        <div class="ev-label">Board <span class="muted">(optional)</span></div>
+      <div class="ev-felt">
+        <div class="ev-felt-l">Board <span>optional</span></div>
         <div class="slots">
-          <button class="slot" data-slot="b0"></button>
-          <button class="slot" data-slot="b1"></button>
-          <button class="slot" data-slot="b2"></button>
+          <button class="slot" data-slot="b0" aria-label="Flop 1"></button>
+          <button class="slot" data-slot="b1" aria-label="Flop 2"></button>
+          <button class="slot" data-slot="b2" aria-label="Flop 3"></button>
           <span class="gap"></span>
-          <button class="slot" data-slot="b3"></button>
+          <button class="slot" data-slot="b3" aria-label="Turn"></button>
           <span class="gap"></span>
-          <button class="slot" data-slot="b4"></button>
+          <button class="slot" data-slot="b4" aria-label="River"></button>
+        </div>
+      </div>
+
+      <div class="ev-hands">
+        <div class="ev-row">
+          <div class="ev-label">Deine Hand</div>
+          <div class="slots" data-group="hero">
+            <button class="slot" data-slot="h0" aria-label="Deine erste Karte"></button>
+            <button class="slot" data-slot="h1" aria-label="Deine zweite Karte"></button>
+          </div>
+          <div class="ev-eq" id="eqHero">–</div>
+        </div>
+        <div class="ev-row">
+          <div class="ev-label">Gegner</div>
+          <div class="slots" data-group="villain">
+            <button class="slot" data-slot="v0" aria-label="Erste Gegnerkarte"></button>
+            <button class="slot" data-slot="v1" aria-label="Zweite Gegnerkarte"></button>
+          </div>
+          <div class="ev-eq" id="eqVill">–</div>
         </div>
       </div>
 

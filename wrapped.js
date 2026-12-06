@@ -1,9 +1,9 @@
 /* ─────────────────────────────────────────────────────────────
    wrapped.js — Jahresrückblick im Stil einer Story
 
-   Nur im Dezember erreichbar (Hinweis auf der Übersicht und oben in der
-   Statistik), und nur, wenn im laufenden Jahr mindestens eine Session
-   erfasst ist. Die Folien laufen von selbst weiter wie eine Instagram-Story:
+   Im Dezember als Hinweis auf der Übersicht und oben in der Statistik.
+   Danach jederzeit unter Einstellungen > Rückblicke, für jedes
+   abgeschlossene Jahr mit Sessions. Die Folien laufen von selbst weiter wie eine Instagram-Story:
    rechts tippen = weiter, links tippen = zurück, halten = Pause.
 
    Wird VOR app.js geladen: app.js ruft beim Start schon render() auf, und
@@ -32,6 +32,19 @@ function wrSessions(y) {
     .sort((a, b) => new Date(a.date) - new Date(b.date));
 }
 const wrAvailable = () => wrSeason() && wrSessions(wrYear()).length > 0;
+
+/** Jahre mit Rückblick, neuestes zuerst: jedes abgeschlossene Jahr mit
+    Sessions, das laufende erst ab Dezember. So bleibt Wrapped nach dem
+    Dezember über die Einstellungen erreichbar, ohne dass ein halbes Jahr
+    als Rückblick erscheint. */
+function wrYears() {
+  const now = wrYear(), ys = new Set();
+  db.sessions.forEach((s) => {
+    const y = new Date(s.date).getFullYear();
+    if (y < now || (y === now && wrSeason())) ys.add(y);
+  });
+  return [...ys].sort((a, b) => b - a);
+}
 
 /* ── Auswertung ─────────────────────────────────────────────── */
 /** Alles, was die Folien brauchen, in einem Durchgang. */
@@ -276,9 +289,10 @@ const wr = { slides: [], i: 0, paused: false, holdT: 0, held: false, downAt: 0 }
 const wrBox = () => $('#wrapped');
 const wrIsOpen = () => { const b = wrBox(); return !!b && !b.classList.contains('hidden'); };
 
-function openWrapped() {
-  if (!wrAvailable()) { toast('Den Jahresrückblick gibt es im Dezember.'); return; }
-  wr.slides = wrSlides(wrData(wrYear()));
+function openWrapped(y) {
+  y = Number(y) || wrYear();
+  if (!wrYears().includes(y)) { toast('Den Jahresrückblick gibt es ab Dezember.'); return; }
+  wr.slides = wrSlides(wrData(y));
   const box = wrBox();
   $('#wrBars').innerHTML = wr.slides.map(() => '<span><i></i></span>').join('');
   box.classList.remove('hidden');
@@ -370,7 +384,8 @@ function wireWrapped() {
     if (wrIsOpen()) wrPause(document.hidden);
   });
   document.body.addEventListener('click', (e) => {
-    if (e.target.closest('[data-wr-open]')) openWrapped();
+    const b = e.target.closest('[data-wr-open]');
+    if (b) openWrapped(b.dataset.wrOpen);
   });
 }
 
