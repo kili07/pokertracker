@@ -2492,3 +2492,8 @@ button.lv-row:active{background:var(--surface-2)}
 /* Leerer Platz: ein kleines Plus statt nur Strichlinie */
 .slot:not(.filled)::before{content:'+';font-size:18px;font-weight:500;color:var(--muted)}
 .ev-card .eqbar{margin-top:8px}
+
+/* Exakte Dauer unter dem Zähler: Std und Min als kleine Felder */
+.dur-exact{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:12px;color:var(--muted)}
+.dur-exact .lbl{margin:0 4px 0 0}
+.dur-exact input{width:64px;min-height:44px;text-align:center;font-family:var(--font-num);font-size:18px;padding:0 6px}

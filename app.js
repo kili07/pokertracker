@@ -9,7 +9,7 @@
 const KEY = 'pokertracker.v1';
 /* Bei jeder Änderung hochzählen — wird in den Einstellungen angezeigt,
    damit sich auf dem Handy prüfen lässt, welche Fassung wirklich läuft. */
-const APP_VERSION = '3.0.1';
+const APP_VERSION = '3.0.2';
 
 /* Darstellung. `bar` ist die Hintergrundfarbe des Themes und landet im
    <meta name="theme-color">, damit die Systemleiste des Handys mitzieht —
@@ -2610,7 +2610,7 @@ function countPick(id, value, o) {
     return `<div class="cnt-seg${o.flow ? ' flow' : ''}" id="${id}_chips">${o.chips.map((c) =>
         `<button type="button" data-set="${c}"${c === v ? ' class="on"' : ''}>${lab(c)}</button>`).join('')}
         <button type="button" data-more aria-label="Anderer Wert"${free ? ' class="on"' : ''}>${o.flow ? '+ Andere' : '+'}</button></div>
-      <div class="cnt${free ? '' : ' hidden'}" id="${id}_cnt" data-min="${o.min || 0}" data-max="${o.max || 9999}">
+      <div class="cnt${free ? '' : ' hidden'}" id="${id}_cnt" data-min="${o.min || 0}" data-max="${o.max || 9999}" data-step="${o.step || 1}">
         <button type="button" data-add="-1" aria-label="weniger">−</button>
         <div class="cnt-v"><span id="${id}_show">${v ? esc(o.fmt ? o.fmt(v) : v) : '–'}</span>
           ${o.unit ? `<small>${esc(o.unit)}</small>` : ''}</div>
@@ -2618,7 +2618,7 @@ function countPick(id, value, o) {
         <input id="${id}" class="hidden" type="text" value="${v || ''}">
       </div>`;
   }
-  return `<div class="cnt" id="${id}_cnt" data-min="${o.min || 0}" data-max="${o.max || 9999}">
+  return `<div class="cnt" id="${id}_cnt" data-min="${o.min || 0}" data-max="${o.max || 9999}" data-step="${o.step || 1}">
       <button type="button" data-add="-1" aria-label="weniger">−</button>
       <div class="cnt-v"><span id="${id}_show">${v ? esc(o.fmt ? o.fmt(v) : v) : '–'}</span>
         ${o.unit ? `<small>${esc(o.unit)}</small>` : ''}</div>
@@ -2645,13 +2645,14 @@ function wireCount(id, fmt, onChange) {
   };
   box.onclick = (e) => {
     const b = e.target.closest('[data-add]'); if (!b) return;
-    set(intNum(inp.value) + Number(b.dataset.add));
+    set(intNum(inp.value) + Number(b.dataset.add) * (intNum(box.dataset.step) || 1));
   };
   if (chips) chips.onclick = (e) => {
     if (e.target.closest('[data-more]')) { box.classList.remove('hidden'); set(intNum(inp.value) || num(box.dataset.min)); return; }
     const b = e.target.closest('[data-set]'); if (!b) return;
     set(intNum(b.dataset.set));
   };
+  return set;
 }
 
 /** Was je Art abgefragt wird, damit die Wahl nicht blind geschieht. */
@@ -2929,7 +2930,11 @@ function whenHTML() {
   if (!times.includes(t)) times.push(t);
   times.sort();
   const dm = intNum(wiz.data.durationMin) || 240;
-  const durs = { 2: '1 Std', 4: '2 Std', 6: '3 Std', 8: '4 Std', 10: '5 Std' };
+  // Dauer in Minuten. Vorgaben ab 15 Min, „+ Andere" öffnet Zähler (15er-Schritte)
+  // und zwei Felder für die exakte Dauer, z.B. 0 Std 20 Min an der Roulette.
+  const DUR_CHIPS = [15, 30, 60, 120, 180, 240];
+  const durs = { 15: '15 Min', 30: '30 Min', 60: '1 Std', 120: '2 Std', 180: '3 Std', 240: '4 Std' };
+  const durFree = !DUR_CHIPS.includes(dm);
   return `<div class="cal-nav"><span class="lbl" id="f_calLbl">${esc(g.label)}</span>
       <button type="button" class="foot-link" data-cal="1">Früher</button>
       <button type="button" class="foot-link" data-cal="-1"${wiz.calOff ? '' : ' disabled'}>Später</button></div>
@@ -2938,13 +2943,18 @@ function whenHTML() {
     ${wzSec('Beginn')}
     ${segPick('f_start', times.map((x) => [x, x]), t, 'scroll num')}
     ${wzSec('Dauer')}
-    ${countPick('f_dur', Math.max(1, Math.round(dm / 30)), { min: 1, max: 48, fmt: (v) => fmtDur(v * 30),
-      seg: true, flow: true, chips: [2, 4, 6, 8, 10], labels: durs })}
+    ${countPick('f_dur', dm, { min: 1, max: 1440, step: 15, fmt: fmtDur,
+      seg: true, flow: true, chips: DUR_CHIPS, labels: durs })}
+    <div class="dur-exact${durFree ? '' : ' hidden'}" id="f_durExact">
+      <span class="lbl">Exakt</span>
+      <input id="f_durH" type="text" inputmode="numeric" autocomplete="off" aria-label="Stunden" value="${Math.floor(dm / 60)}"><span>Std</span>
+      <input id="f_durM" type="text" inputmode="numeric" autocomplete="off" aria-label="Minuten" value="${dm % 60}"><span>Min</span>
+    </div>
     <div class="when-sum"><b class="num" id="f_whenSum"></b></div>`;
 }
 function whenText() {
   const day = segVal('f_day'), t = segVal('f_start') || '20:00';
-  const dur = (intNum($('#f_dur') && $('#f_dur').value) || 8) * 30;
+  const dur = intNum($('#f_dur') && $('#f_dur').value) || 240;
   if (!day) return 'Tag wählen';
   const a = new Date(day + 'T' + t), b = new Date(a.getTime() + dur * 60000);
   return `${WD_SHORT[a.getDay()]} ${a.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}, ${hm(a)} bis ${hm(b)}`;
@@ -2953,7 +2963,24 @@ function wireWhen() {
   const upd = () => { const el = $('#f_whenSum'); if (el) el.textContent = whenText(); };
   wireSeg('f_day', upd);
   wireSeg('f_start', upd);
-  wireCount('f_dur', (v) => fmtDur(v * 30), upd);
+  // Zähler und Exakt-Felder halten sich gegenseitig aktuell. Beim Tippen in
+  // ein Feld wird dieses nicht überschrieben, sonst springt der Cursor.
+  let typing = false;
+  const hIn = $('#f_durH'), mIn = $('#f_durM'), exact = $('#f_durExact');
+  const setDur = wireCount('f_dur', fmtDur, (v) => {
+    if (!typing && hIn) { hIn.value = Math.floor(v / 60); mIn.value = v % 60; }
+    upd();
+  });
+  const chipsBox = $('#f_dur_chips');
+  if (chipsBox && exact) chipsBox.addEventListener('click', (e) => {
+    if (e.target.closest('[data-more]')) exact.classList.remove('hidden');
+  });
+  const fromExact = () => {
+    const m = intNum(hIn.value) * 60 + intNum(mIn.value);
+    if (!m) return;
+    typing = true; setDur(m); typing = false;
+  };
+  if (hIn) { hIn.oninput = fromExact; mIn.oninput = fromExact; }
   const nav = $('.cal-nav');
   nav.onclick = (e) => {
     const b = e.target.closest('[data-cal]'); if (!b || b.disabled) return;
@@ -2970,7 +2997,7 @@ function wireWhen() {
 }
 function readWhen() {
   const day = segVal('f_day'), t = segVal('f_start') || '20:00';
-  wiz.data.durationMin = (intNum($('#f_dur').value) || 8) * 30;
+  wiz.data.durationMin = intNum($('#f_dur').value) || 240;
   const d = day ? new Date(day + 'T' + t) : defaultPastStart();
   wiz.data.date = d.toISOString();
 }
