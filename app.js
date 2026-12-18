@@ -9,7 +9,7 @@
 const KEY = 'pokertracker.v1';
 /* Bei jeder Änderung hochzählen — wird in den Einstellungen angezeigt,
    damit sich auf dem Handy prüfen lässt, welche Fassung wirklich läuft. */
-const APP_VERSION = '3.0.2';
+const APP_VERSION = '3.0.3';
 
 /* Darstellung. `bar` ist die Hintergrundfarbe des Themes und landet im
    <meta name="theme-color">, damit die Systemleiste des Handys mitzieht —
@@ -3220,7 +3220,7 @@ const WIZ_PAGES = {
   },
 
   buyin: {
-    head: () => 'Buy-in',
+    head: () => (wiz.mode === 'live' ? 'Buy-in gesamt' : 'Buy-in'),
     html: () => {
       const bb = num(wiz.data.bb);
       const v = wiz.data.buyin != null && wiz.data.buyin !== '' ? num(wiz.data.buyin) : (num(db.defaults.buyin) || 20);
@@ -3234,7 +3234,7 @@ const WIZ_PAGES = {
     },
     read: () => { wiz.data.buyin = amtValue('f_buyin'); },
     next: () => 'Weiter mit ' + money(amtValue('f_buyin') || num(wiz.data.buyin) || num(db.defaults.buyin) || 20),
-    sum: () => [['Buy-in', money(num(wiz.data.buyin)) +
+    sum: () => [[wiz.mode === 'live' ? 'Buy-in gesamt' : 'Buy-in', money(num(wiz.data.buyin)) +
       (num(wiz.data.bb) && num(wiz.data.buyin) ? ' · ' + nf0.format(num(wiz.data.buyin) / num(wiz.data.bb)) + ' BB' : '')]],
   },
 
@@ -3938,7 +3938,7 @@ function openLive() {
       <div class="lv-stk">
         <button type="button" class="lv-stk-in" id="lvStkIn" aria-label="Stack eintragen"><span class="lbl">${mtt ? 'Chips' : 'Stack'}, antippen</span><b class="num">${liveFmt(L, num(L.stack))}</b></button>
         ${mtt ? `<div class="r"><span class="lbl">Startstack</span><b class="num">${d.startStack ? nf0.format(intNum(d.startStack)) : '–'}</b></div>`
-          : `<div class="r"><span class="lbl">Stand</span><b class="num ${cls(diff)}">${signed(diff)}</b></div>`}
+          : `<button type="button" class="r lv-bi" id="lvBuyin" aria-label="Buy-in gesamt ändern"><span class="lbl">Buy-in ${money(num(d.buyin))}, antippen</span><b class="num ${cls(diff)}">${signed(diff)}</b></button>`}
       </div>
       ${liveSpark(L, base)}
       <div class="lv-grow"></div>
@@ -3980,6 +3980,8 @@ function openLive() {
   $('#lvStkIn').onclick = () => openStackAsk(false);
   $('#lvHome').onclick = () => closeSheet();
   $('#lvTable').onclick = () => openLiveTable();
+  const lb = $('#lvBuyin');
+  if (lb) lb.onclick = () => openLiveAmount('total');
   const wk = $('#lvWake');
   if (wk) wk.onclick = () => { L.wake = L.wake === false; save(); wakeSync(); openLive(); };
   wireSeg('lvEvery', (v) => {
@@ -4062,6 +4064,7 @@ function openLive() {
     if (u.k === 'rebuy') { d.buyin = Math.max(0, num(d.buyin) - u.v); logStack(L, num(L.stack) - u.v); }
     if (u.k === 'reentry') d.entries = Math.max(1, intNum(d.entries) - 1);
     if (u.k === 'addon') { d.addon = Math.max(0, num(d.addon) - u.v); }
+    if (u.k === 'total') d.buyin = u.v;
     toast('Rückgängig gemacht');
     again();
   };
@@ -4098,10 +4101,36 @@ function openLiveTable() {
   };
 }
 
-/** Nachkauf mit eigenem Betrag oder Add-on: Betragswähler statt Tastatur. */
+/** Nachkauf mit eigenem Betrag oder Add-on: Betragswähler statt Tastatur.
+    'total' korrigiert das gesamte Buy-in (Nachkauf vergessen oder doppelt);
+    der Stack bleibt dabei, wie er ist. */
 function openLiveAmount(kind) {
   const L = db.live; if (!L) return;
   const d = L.data;
+  if (kind === 'total') {
+    const old = num(d.buyin), step = num(L.lastBuy) || old || 20;
+    openSheet('Buy-in gesamt', `<div class="wz">
+        ${amtPick('f_live', old, { presets: [[old - step, '−1 Nachkauf'], [old, 'jetzt'], [old + step, '+1 Nachkauf']].filter((p) => p[0] > 0),
+          steps: amtSteps(step), chips: amtChips(step), min: 1 })}
+      </div>`, () => {
+      const v = amtValue('f_live');
+      if (!v) { toast('Betrag fehlt'); return; }
+      if (v !== old) {
+        d.buyin = v;
+        L.undo = { k: 'total', v: old, t: Date.now(), label: 'Buy-in ' + money(v) };
+        toast('Buy-in gesamt ' + money(v));
+      }
+      save(); openLive(); renderLiveBar();
+    }, 'Übernehmen');
+    sheetKind = 'live';
+    sheetLook('wz');
+    ctaSet('Übernehmen', 'ok');
+    setSheetBack(openLive);
+    $('#sheetCancel').onclick = openLive;
+    wireAmt('f_live', (v) => 'Stand danach ' + signed(num(L.stack) - v));
+    kbdToFoot();
+    return;
+  }
   const base = kind === 'addon' ? (num(L.lastAddon) || num(d.buyin) || 10) : (num(L.lastBuy) || num(d.buyin) || 20);
   openSheet(kind === 'addon' ? 'Add-on' : 'Nachkauf', `<div class="wz">
       ${amtPick('f_live', base, { presets: [[base / 2, ''], [base, 'wie zuletzt'], [base * 2, '']].filter((p) => p[0] > 0),
