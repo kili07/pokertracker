@@ -506,9 +506,9 @@
 
 /* ── 3. Basis ───────────────────────────────────────────────── */
 *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
-/* Doppeltipp zoomt nicht (wie in nativen Apps), Zwei-Finger-Zoom bleibt
-   für die Barrierefreiheit erlaubt. */
-html{touch-action:manipulation}
+/* Kein Zoom (wie in nativen Apps): nur Scrollen, weder Zwei-Finger-
+   noch Doppeltipp-Zoom. */
+html{touch-action:pan-x pan-y}
 html,body{margin:0;padding:0}
 body{
   background:var(--bg); color:var(--text);

@@ -9,7 +9,10 @@
 const KEY = 'pokertracker.v1';
 /* Bei jeder Änderung hochzählen — wird in den Einstellungen angezeigt,
    damit sich auf dem Handy prüfen lässt, welche Fassung wirklich läuft. */
-const APP_VERSION = '3.0.3';
+const APP_VERSION = '3.0.4';
+
+// iOS Safari ignoriert user-scalable=no, deshalb die Zoom-Geste abfangen.
+document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 /* Darstellung. `bar` ist die Hintergrundfarbe des Themes und landet im
    <meta name="theme-color">, damit die Systemleiste des Handys mitzieht —
