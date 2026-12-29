@@ -47,6 +47,8 @@
 
 <header class="topbar">
   <h1 id="viewTitle">Übersicht</h1>
+  <!-- Jahresrückblick, nur im Dezember und nur auf der Übersicht (wrapped.js) -->
+  <div class="wr-slot hidden" id="wrBanner"></div>
   <button class="icon-btn" id="btnSettings" aria-label="Einstellungen">
     <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 15.5A3.5 3.5 0 1 1 15.5 12 3.5 3.5 0 0 1 12 15.5m7.43-2.53a7.6 7.6 0 0 0 0-1.94l2.03-1.58a.5.5 0 0 0 .12-.62l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.3 7.3 0 0 0-1.68-.97l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.6.24-1.16.57-1.68.97l-2.39-.96a.5.5 0 0 0-.6.22L2.42 8.83a.5.5 0 0 0 .12.62l2.03 1.58a7.6 7.6 0 0 0 0 1.94l-2.03 1.58a.5.5 0 0 0-.12.62l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.52.4 1.08.73 1.68.97l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.6-.24 1.16-.57 1.68-.97l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.62Z"/></svg>
   </button>
@@ -56,8 +58,6 @@
 
   <!-- ── ÜBERSICHT ───────────────────────────────────────────── -->
   <section class="view" id="view-home">
-    <!-- Jahresrückblick, nur im Dezember sichtbar (wrapped.js) -->
-    <div class="wr-slot hidden" id="wrBanner"></div>
     <!-- Übersicht der Designs Kurve und Monatsblatt, von renderHome() gefüllt -->
     <div class="home-alt hidden" id="homeAlt"></div>
 

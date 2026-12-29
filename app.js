@@ -9,7 +9,7 @@
 const KEY = 'pokertracker.v1';
 /* Bei jeder Änderung hochzählen — wird in den Einstellungen angezeigt,
    damit sich auf dem Handy prüfen lässt, welche Fassung wirklich läuft. */
-const APP_VERSION = '3.0.4';
+const APP_VERSION = '3.0.5';
 
 // iOS Safari ignoriert user-scalable=no, deshalb die Zoom-Geste abfangen.
 document.addEventListener('gesturestart', (e) => e.preventDefault());
@@ -456,6 +456,7 @@ function render() {
   else if (view === 'stats') { renderStats(); }
   renderWrappedEntry();                    // Jahresrückblick, nur im Dezember (wrapped.js)
   renderLiveBar();
+  fitHome();                               // erst jetzt steht die Höhe der Live-Leiste fest
   fitCard();
 }
 
@@ -496,13 +497,54 @@ function renderBackupHint(box = $('#backupNote')) {
   box.querySelector('.note-hide').onclick = () => {
     db.snoozeBackup = Date.now() + 14 * 864e5;
     save(); renderBackupHint(box);
+    fitHome(); fitCard();
   };
 }
 
 /* ── Übersicht ──────────────────────────────────────────────── */
 let chartKey = 'all';
 
+/* Die Übersicht scrollt nicht: Es werden so viele Sessions gerendert und
+   fitHome() blendet von unten aus, was nicht mehr auf den Schirm passt. */
+const HOME_MAX = 30;
+
 function renderHome() {
+  drawHome();
+  fitHome();
+}
+
+/** Passt die Übersicht auf eine Bildschirmhöhe ein. Erst die Sessionliste
+    kürzen (ohne eine einzige Zeile verschwindet sie samt Überschrift),
+    reicht das nicht, Abstände und Diagramm stufenweise verdichten. Nur wenn
+    selbst das nicht reicht (Handy quer), bleibt Scrollen möglich, sonst
+    wäre der untere Teil unerreichbar. */
+function fitHome() {
+  if (view !== 'home' || db.ui === 'playcard') return;
+  const home = $('#view-home');
+  // offsetHeight statt scrollHeight: die Einblend-Animation zählt so nicht mit.
+  const over = () => document.body.offsetHeight > window.innerHeight;
+  const classic = db.ui === 'classic';
+  const rows = $$(classic ? '#recentList .row' : '.fz-recent .alt-row, .cv-recent .cv-row', home);
+  const list = classic ? $('#recentList').closest('.card') : home.querySelector('.fz-recent, .cv-recent');
+  const extra = $$('button.mb-detail', home).slice(1);   // Monatsblatt: weitere Sessions des Tages
+
+  for (let level = 0; level <= 3; level++) {
+    home.dataset.tight = level;
+    [...rows, ...extra].forEach((r) => r.classList.remove('hidden'));
+    if (list) list.classList.remove('hidden');
+    if (db.ui === 'curve') drawCurveChart($('#cvChart'), [150, 120, 90, 70][level]);
+    for (let i = rows.length - 1; i >= 0 && over(); i--) {
+      rows[i].classList.add('hidden');
+      if (i === 0) list.classList.add('hidden');
+    }
+    for (let i = extra.length - 1; i >= 0 && over(); i--) extra[i].classList.add('hidden');
+    if (!rows.length && list && over()) list.classList.add('hidden');
+    // Mindestens eine Session soll sichtbar bleiben, dafür lieber verdichten.
+    if (!over() && (!rows.length || !rows[0].classList.contains('hidden'))) break;
+  }
+}
+
+function drawHome() {
   const alt = db.ui !== 'classic';
   $('#homeClassic').classList.toggle('hidden', alt);
   $('#homeAlt').classList.toggle('hidden', !alt);
@@ -536,7 +578,7 @@ function renderHome() {
 
   drawChart();
 
-  const recent = [...db.sessions].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 4);
+  const recent = [...db.sessions].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, HOME_MAX);
   $('#recentList').innerHTML = recent.length
     ? recent.map(rowHTML).join('')
     : '<div class="empty">Tippe auf ＋ für Deine erste Session.</div>';
@@ -622,7 +664,7 @@ const dateShort = (iso) => { const d = new Date(iso); return `${WD_SHORT[d.getDa
 
 /** Letzte Sessions als schlichte Zeilen (Datum, Beschreibung, Ergebnis). */
 function altRecent(prefix, emptyText) {
-  const recent = [...db.sessions].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 4);
+  const recent = [...db.sessions].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, HOME_MAX);
   return `<div class="${prefix}-recent">
       <div class="alt-recent-head"><h2>Letzte Sessions</h2><button class="link" data-nav="sessions">Alle</button></div>
       ${recent.length ? recent.map((s) => `<button class="alt-row" data-sid="${s.id}">
@@ -985,7 +1027,7 @@ function renderHomeCurve() {
     : '<span class="cv-seg cv-none" style="flex:1"></span>';
   const barLabel = 'Aufteilung: ' + TYPE_KEYS.map((k) => `${TYPES[k].label} ${money(bankroll(k))}`).join(', ');
 
-  const recent = [...db.sessions].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 4);
+  const recent = [...db.sessions].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, HOME_MAX);
 
   $('#homeAlt').innerHTML = `
     <div class="cv-head">
@@ -1024,13 +1066,13 @@ function renderHomeCurve() {
 /** Verlauf der Gesamtbankroll über die letzten Einträge, mit Monatsgrenzen.
     In echten Pixeln gezeichnet statt mit preserveAspectRatio="none", damit
     der Endpunkt rund bleibt und die Striche nicht verzerren. */
-function drawCurveChart(box) {
+function drawCurveChart(box, H = 150) {
   const pts = curve('all').slice(-30);
   if (pts.length < 2) {
     box.innerHTML = '<div class="chart-empty">Mindestens 2 Einträge für den Verlauf</div>';
     return;
   }
-  const W = Math.max(200, Math.round(box.clientWidth || 335)), H = 150, P = 6, B = 145;
+  const W = Math.max(200, Math.round(box.clientWidth || 335)), P = 6, B = H - 5;
   const ys = pts.map((p) => p.y);
   const lo = Math.min(...ys), hi = Math.max(...ys);
   const span = (hi - lo) || Math.abs(hi) || 1;
@@ -2207,8 +2249,13 @@ function photoField(dataUrl) {
         ${dataUrl ? `<img src="${dataUrl}" alt="">` : ''}
         <button type="button" class="link" id="f_photoRemove">Entfernen</button>
       </div>
-      <button type="button" class="btn btn-block${dataUrl ? ' hidden' : ''}" id="f_photoPick">Foto hinzufügen</button>
-      <input type="file" id="f_photoInput" accept="image/*" capture="environment" class="hidden">
+      <div class="photofield-pick${dataUrl ? ' hidden' : ''}" id="f_photoPick">
+        <button type="button" class="btn" id="f_photoCam">Kamera</button>
+        <button type="button" class="btn" id="f_photoGal">Galerie</button>
+      </div>
+      <!-- capture erzwingt die Kamera, ohne capture öffnet sich die Galerie -->
+      <input type="file" id="f_photoCamInput" accept="image/*" capture="environment" class="hidden">
+      <input type="file" id="f_photoGalInput" accept="image/*" class="hidden">
     </div>`;
 }
 
@@ -2244,7 +2291,7 @@ function compressPhoto(file) {
 function wirePhotoField(existingUrl) {
   wizPhoto = existingUrl || null;
   const wrap = $('#f_photo'); if (!wrap) return;
-  const prev = $('#f_photoPrev'), pick = $('#f_photoPick'), input = $('#f_photoInput');
+  const prev = $('#f_photoPrev'), pick = $('#f_photoPick');
   const showPhoto = () => {
     prev.innerHTML = `<img src="${wizPhoto}" alt=""><button type="button" class="link" id="f_photoRemove">Entfernen</button>`;
     prev.classList.remove('hidden');
@@ -2257,13 +2304,16 @@ function wirePhotoField(existingUrl) {
     prev.innerHTML = '';
     pick.classList.remove('hidden');
   };
-  pick.onclick = () => input.click();
-  input.onchange = async () => {
-    const file = input.files[0]; if (!file) return;
-    try { wizPhoto = await compressPhoto(file); showPhoto(); }
-    catch (e) { toast('Foto konnte nicht gelesen werden'); }
-    input.value = '';
-  };
+  [['#f_photoCam', '#f_photoCamInput'], ['#f_photoGal', '#f_photoGalInput']].forEach(([btn, sel]) => {
+    const input = $(sel);
+    $(btn).onclick = () => input.click();
+    input.onchange = async () => {
+      const file = input.files[0]; if (!file) return;
+      try { wizPhoto = await compressPhoto(file); showPhoto(); }
+      catch (e) { toast('Foto konnte nicht gelesen werden'); }
+      input.value = '';
+    };
+  });
   const rm = $('#f_photoRemove');
   if (rm) rm.onclick = clearPhoto;
 }
@@ -5393,7 +5443,7 @@ function wire() {
     $$('button', $(id)).forEach((x) => x.classList.toggle('on', x === b));
     set(b.dataset.k);
   });
-  seg('#chartSeg', (k) => { chartKey = k; drawChart(); });
+  seg('#chartSeg', (k) => { chartKey = k; drawChart(); fitHome(); });
   seg('#filterSeg', (k) => { filterKey = k; renderSessions(); });
   // Ort und Stakes gehören zum Bereich — beim Wechsel würden sie sonst
   // weiterfiltern und die neue Auswahl leer aussehen lassen.
@@ -5439,5 +5489,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveR
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 // Drehen, Tastatur, Fenstergröße: die Spielkarte neu einpassen.
 window.addEventListener('resize', fitCard);
+window.addEventListener('resize', fitHome);
+// Mit den nachgeladenen Schriften ändern sich die Höhen noch einmal.
+document.fonts.ready.then(() => { fitHome(); fitCard(); });
 if (window.visualViewport) window.visualViewport.addEventListener('resize', fitCard);
 wireUpdates();

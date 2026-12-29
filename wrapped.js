@@ -397,9 +397,12 @@ function renderWrappedEntry() {
       <span class="wr-entry-k">Wrapped ${y}</span>
       <span class="wr-entry-t">Dein Pokerjahr ist da</span>
       <span class="wr-entry-go" aria-hidden="true">▶</span></button>`;
-  ['#wrBanner', '#wrStatEntry'].forEach((id) => {
+  // In der Titelzeile nur eine kleine Marke, damit die Übersicht das ganze
+  // Jahr über gleich viele Sessions zeigt.
+  const pill = `<button class="wr-pill" data-wr-open>Wrapped ${y} <span aria-hidden="true">▶</span></button>`;
+  [['#wrBanner', pill], ['#wrStatEntry', html]].forEach(([id, markup]) => {
     const box = $(id); if (!box) return;
     box.classList.toggle('hidden', !on);
-    box.innerHTML = on ? html : '';
+    box.innerHTML = on ? markup : '';
   });
 }
